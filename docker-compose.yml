@@ -1,0 +1,28 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: buildings
+      POSTGRES_PASSWORD: buildings
+      POSTGRES_DB: buildings
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U buildings -d buildings"]
+      interval: 2s
+      timeout: 5s
+      retries: 20
+
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql+psycopg://buildings:buildings@db:5432/buildings
+      BUILDING_DATA_PATH: /app/building_data(1).json
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:
