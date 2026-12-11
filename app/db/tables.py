@@ -3,7 +3,6 @@ from datetime import datetime
 
 from sqlalchemy import (
     BigInteger,
-    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -47,26 +46,30 @@ class BuildingRow(Base):
 
 class FloorRow(Base):
     __tablename__ = "floors"
-    __table_args__ = (Index("ix_floors_building_id", "building_id"),)
 
-    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
     building_id: Mapped[uuid.UUID] = mapped_column(
-        Uuid(as_uuid=True), ForeignKey("buildings.id", ondelete="CASCADE"), nullable=False
+        Uuid(as_uuid=True),
+        ForeignKey("buildings.id", ondelete="CASCADE"),
+        primary_key=True,
     )
+    floor_name: Mapped[str] = mapped_column(String, primary_key=True)
     level: Mapped[int] = mapped_column(Integer, nullable=False)
-    floor_name: Mapped[str] = mapped_column(String, nullable=False)
 
 
 class RoomRow(Base):
     __tablename__ = "rooms"
     __table_args__ = (
-        ForeignKeyConstraint(["floor_id"], ["floors.id"], ondelete="CASCADE"),
+        ForeignKeyConstraint(
+            ["building_id", "floor_name"],
+            ["floors.building_id", "floors.floor_name"],
+            ondelete="CASCADE",
+        ),
         ForeignKeyConstraint(["building_id"], ["buildings.id"], ondelete="CASCADE"),
     )
 
     building_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    floor_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    floor_name: Mapped[str] = mapped_column(String, nullable=False)
     name: Mapped[str] = mapped_column(String, nullable=False)
     category: Mapped[str] = mapped_column(String, nullable=False)
 
@@ -74,23 +77,21 @@ class RoomRow(Base):
 class DoorRow(Base):
     __tablename__ = "doors"
     __table_args__ = (
-        ForeignKeyConstraint(["floor_id"], ["floors.id"], ondelete="CASCADE"),
+        ForeignKeyConstraint(
+            ["building_id", "floor_name"],
+            ["floors.building_id", "floors.floor_name"],
+            ondelete="CASCADE",
+        ),
         ForeignKeyConstraint(["building_id"], ["buildings.id"], ondelete="CASCADE"),
         ForeignKeyConstraint(
             ["building_id", "external_room_id"],
             ["rooms.building_id", "rooms.id"],
         ),
-        CheckConstraint(
-            "(is_external AND external_room_id IS NOT NULL) "
-            "OR (NOT is_external AND external_room_id IS NULL)",
-            name="ck_doors_external_room",
-        ),
     )
 
     building_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    floor_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
-    is_external: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    floor_name: Mapped[str] = mapped_column(String, nullable=False)
     external_room_id: Mapped[int | None] = mapped_column(Integer)
 
 
@@ -103,7 +104,7 @@ class AdjacencyRow(Base):
             ondelete="CASCADE",
         ),
         ForeignKeyConstraint(
-            ["building_id", "neighbor_id"],
+            ["building_id", "neighbour_id"],
             ["rooms.building_id", "rooms.id"],
             ondelete="CASCADE",
         ),
@@ -111,9 +112,10 @@ class AdjacencyRow(Base):
             ["building_id", "door_id"],
             ["doors.building_id", "doors.id"],
         ),
+        CheckConstraint("room_id < neighbour_id", name="ck_adjacencies_room_order"),
     )
 
     building_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
     room_id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    neighbor_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    neighbour_id: Mapped[int] = mapped_column(Integer, primary_key=True)
     door_id: Mapped[int | None] = mapped_column(Integer)

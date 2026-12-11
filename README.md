@@ -124,14 +124,14 @@ A door's rooms are a `frozenset`, so `[17, 6]` and `[6, 17]` are the same door. 
 
 `validate` walks each floor once:
 
-- Room ids are unique in the building, and door ids are unique in the building.
+- Floor names are unique in the building. `level` may repeat. Room ids and door ids are unique in the building.
 - Both sides of a pair agree: `rooms[a].adjacent_rooms[b] == rooms[b].adjacent_rooms[a]`.
 - The other room is on the same floor. A room is not its own neighbor. A pair appears once.
 - A door id points at an internal door whose rooms are exactly that pair.
 - An external door connects one room and is not used as a neighbor's door id.
 - An internal door's two rooms are adjacent. A neighbor with an empty door id is valid.
 
-`category` stays a string, so a new category does not need a code change. `floor_name` stays, because the fixture has names such as `V2-A-05`. `level` is not unique. A floor's primary key is an internal UUID that the API does not expose.
+`category` stays a string, so a new category does not need a code change. A floor is identified by its name inside the building, so `V2-A-05` and `V2-B-05` can both sit at level 0. The name is trimmed, and a second floor with the same name is rejected. The API does not have a separate floor id.
 
 `add_door` checks the two rooms, then writes both dict entries and one internal door. `replace` builds a new floor graph, validates it, and then swaps it onto the building. A failed check leaves the previous graph in place.
 
@@ -158,7 +158,7 @@ The door route sits under the building because room `17` can exist in more than 
 |---|---|
 | Unknown building or room | `404` |
 | Archived building, stale `version`, duplicate door id, or a second door on the same pair | `409` |
-| Broken tree, rooms on different floors, or the same room twice | `422` |
+| Broken tree, duplicate floor name, rooms on different floors, or the same room twice | `422` |
 | Building lock not granted within 2 seconds | `503` |
 
 A retry of the same door, same id and same two rooms, returns `200` with that door and the current version. That covers a client whose first success response was lost. The same door id with a different pair stays `409`.
@@ -166,24 +166,28 @@ A retry of the same door, same id and same two rooms, returns `200` with that do
 ## Persistence and startup
 
 ```text
-buildings
-  floors
-    rooms
-    doors
-  adjacencies   room_id, neighbor_id, door_id
+buildings (id)
+  floors (building_id, floor_name)
+    rooms (building_id, id)
+    doors (building_id, id)
+  adjacencies (building_id, room_id, neighbour_id)
 ```
 
-- `buildings`: UUID `id`, `name`, `version`, `archived_at`, `created_at`, `updated_at`. Partial index on active rows. Keyset index on `(created_at, id)`.
-- `floors`: internal UUID, `building_id`, `level`, `floor_name`. Index on `building_id`.
-- `rooms`: primary key `(building_id, id)`.
-- `doors`: primary key `(building_id, id)`, plus `is_external` and `external_room_id`.
-- `adjacencies`: primary key `(building_id, room_id, neighbor_id)`, `door_id` nullable. One row per direction.
+**buildings.** `id` UUID primary key, `name`, `version` bigint, `archived_at`, `created_at`, `updated_at`. `buildings_pkey` is the btree index on `id`, so a fetch by id needs no second index. `ix_buildings_active_created` indexes `(created_at, id)` where `archived_at` is null, and that is the list query.
 
-An internal door's rooms are rebuilt from the adjacency rows that cite it. An external door uses `external_room_id`. Both directions and the door row commit together.
+**floors.** Primary key `(building_id, floor_name)`. `level` is an integer and is not part of the key, so two floors in one building can share a level. `building_id` references `buildings.id` and the floor is deleted with the building.
+
+**rooms.** Primary key `(building_id, id)`. `floor_name` references that floor. `name` and `category` are text. `category` holds the label from the fixture (`BEDROOM`, `KITCHEN`, `LIVING_ROOM`, `HALLWAY`). It is not an enum.
+
+**doors.** Primary key `(building_id, id)`. `floor_name` references that floor. `external_room_id` is null for an internal door and, for an external door, references `(building_id, id)` on `rooms`. The response field `is_external` is true when this column is set.
+
+**adjacencies.** Primary key `(building_id, room_id, neighbour_id)`. `door_id` is null when the rooms share a boundary and have no door. `room_id` is the lower room id. Check `ck_adjacencies_room_order` requires `room_id < neighbour_id`. Both room columns reference `rooms`. `door_id` references `doors`.
+
+An internal door's rooms are rebuilt from the adjacency row that cites it. An external door uses `external_room_id`. Both directions and the door row commit together.
 
 Startup runs Alembic, then the seed, then accepts requests. The seed takes a transaction-scoped advisory lock, counts `buildings`, and inserts [`building_data(1).json`](building_data(1).json) only when the count is zero. The path comes from `BUILDING_DATA_PATH`. The seed uses the same `validate` path as a client write. A named volume keeps edits across restarts. `docker compose down -v` drops the volume and the next start loads the fixture again.
 
-The list query never loads rooms. Replacing a building deletes and reinserts its floors, rooms, doors, and adjacencies in one transaction. Adding a door does not rewrite the building. It inserts one door and inserts or updates the two adjacency rows.
+The list query never loads rooms. Replacing a building deletes and reinserts its floors, rooms, doors, and adjacencies in one transaction. Adding a door does not rewrite the building. It inserts one door and inserts or updates the one adjacency row.
 
 ## Concurrency
 
@@ -213,7 +217,13 @@ The list cursor is `(created_at, id)`. `created_at` is set on insert and never c
 - **Load the fixture once.** Reloading the JSON on every start would wipe creates, edits, new doors, and archives.
 - **Keep neighbors and doors as separate facts.** The fixture has both, and three neighbor pairs have no door.
 - **Store the neighbor map on the room.** The key is the other room's id. Both directions are checked by `validate`, and `add_door` writes them together.
+- **Store one adjacency row per pair.** `room_id` is the lower id and `neighbour_id` is the higher id. The check constraint rejects the reverse row. Loading a building fills both rooms' neighbor maps from that row.
 - **Let the client choose room and door integers.** The building UUID is the only generated id. The door route includes the building id because those integers repeat across buildings.
+- **Key a floor by name inside the building.** `(building_id, floor_name)` is the primary key, so `level` can repeat. A second floor with the same name is `422`. The API has no floor id.
+- **Count versions on the building.** `version` starts at 1. A replace, an archive, and a new door each add 1. The client sends the number from its last read. A write from an older copy returns `409`, so it cannot erase a change the writer never saw. An exact retry of a door that is already saved returns the current version and does not add 1.
+- **Derive `is_external` from `external_room_id`.** Null means the door is internal and its rooms come from the adjacency row. A room id means the door is external. Requests and responses still use `is_external`.
+- **Leave `category` as text on the room.** The fixture values are labels. A new label is another string, so it does not need an enum or a category table.
+- **Rely on the primary key to find a building.** `buildings_pkey` covers fetch by id. The list uses `ix_buildings_active_created`.
 - **Replace the whole tree on `PUT`.** A field-by-field merge of two graphs is where the links drift. The UUID and the archive flag stay.
 - **Archive with `archived_at`.** `DELETE` does not remove the row.
 - **Lock one building row per write.** A shared repository instance would share one session across requests and create races. The engine pool is the shared resource.

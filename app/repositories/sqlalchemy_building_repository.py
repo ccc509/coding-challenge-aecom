@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, func, or_, select, tuple_, update
+from sqlalchemy import and_, func, select, tuple_, update
 from sqlalchemy.orm import Session
 
 from app.db.mappers import insert_building, load_building, replace_children
@@ -31,7 +31,7 @@ class SqlAlchemyBuildingRepository:
                     BuildingRow.name,
                     BuildingRow.version,
                     BuildingRow.created_at,
-                    func.count(FloorRow.id).label("floor_count"),
+                    func.count(FloorRow.floor_name).label("floor_count"),
                 )
                 .outerjoin(FloorRow, FloorRow.building_id == BuildingRow.id)
                 .where(BuildingRow.archived_at.is_(None))
@@ -157,9 +157,9 @@ class SqlAlchemyBuildingRepository:
             links = session.scalars(
                 select(AdjacencyRow).where(
                     AdjacencyRow.building_id == building_id,
-                    or_(
-                        and_(AdjacencyRow.room_id == room_a, AdjacencyRow.neighbor_id == room_b),
-                        and_(AdjacencyRow.room_id == room_b, AdjacencyRow.neighbor_id == room_a),
+                    and_(
+                        AdjacencyRow.room_id == min(room_a, room_b),
+                        AdjacencyRow.neighbour_id == max(room_a, room_b),
                     ),
                 )
             ).all()
@@ -168,12 +168,12 @@ class SqlAlchemyBuildingRepository:
                 room_a=room_a,
                 room_b=room_b,
                 rooms_found={room.id for room in rooms},
-                same_floor=len({room.floor_id for room in rooms}) == 1,
+                same_floor=len({room.floor_name for room in rooms}) == 1,
                 link_a_to_b=_directed_link(links, room_a, room_b),
                 link_b_to_a=_directed_link(links, room_b, room_a),
             )
-            floor_id = rooms[0].floor_id
-            _apply_door(session, building_id, floor_id, plan)
+            floor_name = rooms[0].floor_name
+            _apply_door(session, building_id, floor_name, plan)
             new_version = _bump_version(session, building_id, version)
             return AddDoorResult(
                 door=Door(
@@ -206,81 +206,75 @@ def _existing_door(session: Session, building_id: UUID, door_id: int) -> Door | 
     row = session.get(DoorRow, (building_id, door_id))
     if row is None:
         return None
-    if row.is_external:
-        connects = frozenset({row.external_room_id}) if row.external_room_id is not None else frozenset()
+    is_external = row.external_room_id is not None
+    if is_external:
+        connects = frozenset({row.external_room_id})
     else:
-        members = session.scalars(
-            select(AdjacencyRow.room_id).where(
+        endpoints = session.execute(
+            select(AdjacencyRow.room_id, AdjacencyRow.neighbour_id).where(
                 AdjacencyRow.building_id == building_id,
                 AdjacencyRow.door_id == door_id,
             )
         ).all()
-        connects = frozenset(members)
-    return Door(id=row.id, is_external=row.is_external, connects_rooms=connects)
+        connects = frozenset(room_id for pair in endpoints for room_id in pair)
+    return Door(id=row.id, is_external=is_external, connects_rooms=connects)
 
 
 def _is_same_door(
     session: Session, building_id: UUID, door_id: int, room_a: int, room_b: int
 ) -> bool:
+    low, high = sorted((room_a, room_b))
     pairs = set(
         session.execute(
-            select(AdjacencyRow.room_id, AdjacencyRow.neighbor_id).where(
+            select(AdjacencyRow.room_id, AdjacencyRow.neighbour_id).where(
                 AdjacencyRow.building_id == building_id,
                 AdjacencyRow.door_id == door_id,
             )
         ).all()
     )
-    return pairs == {(room_a, room_b), (room_b, room_a)}
+    return pairs == {(low, high)}
 
 
-def _directed_link(links: list[AdjacencyRow], room_id: int, neighbor_id: int) -> DirectedLink:
+def _directed_link(links: list[AdjacencyRow], room_id: int, neighbour_id: int) -> DirectedLink:
+    pair = {room_id, neighbour_id}
     for link in links:
-        if link.room_id == room_id and link.neighbor_id == neighbor_id:
+        if {link.room_id, link.neighbour_id} == pair:
             return DirectedLink(present=True, door_id=link.door_id)
     return DirectedLink(present=False, door_id=None)
 
 
-def _apply_door(session: Session, building_id: UUID, floor_id: UUID, plan: AddDoorPlan) -> None:
+def _apply_door(session: Session, building_id: UUID, floor_name: str, plan: AddDoorPlan) -> None:
     session.add(
         DoorRow(
             building_id=building_id,
             id=plan.door_id,
-            floor_id=floor_id,
-            is_external=False,
+            floor_name=floor_name,
             external_room_id=None,
         )
     )
     session.flush()
+    low, high = sorted((plan.room_a, plan.room_b))
     if plan.create_links:
         session.add(
             AdjacencyRow(
                 building_id=building_id,
-                room_id=plan.room_a,
-                neighbor_id=plan.room_b,
-                door_id=plan.door_id,
-            )
-        )
-        session.add(
-            AdjacencyRow(
-                building_id=building_id,
-                room_id=plan.room_b,
-                neighbor_id=plan.room_a,
+                room_id=low,
+                neighbour_id=high,
                 door_id=plan.door_id,
             )
         )
         return
 
-    for source, target in ((plan.room_a, plan.room_b), (plan.room_b, plan.room_a)):
-        session.execute(
-            update(AdjacencyRow)
-            .where(
-                AdjacencyRow.building_id == building_id,
-                AdjacencyRow.room_id == source,
-                AdjacencyRow.neighbor_id == target,
-                AdjacencyRow.door_id.is_(None),
-            )
-            .values(door_id=plan.door_id)
+    session.execute(
+        update(AdjacencyRow)
+        .where(
+            AdjacencyRow.building_id == building_id,
+            AdjacencyRow.room_id == low,
+            AdjacencyRow.neighbour_id == high,
+            AdjacencyRow.door_id.is_(None),
         )
+        .values(door_id=plan.door_id)
+    )
 
 
 def _bump_version(session: Session, building_id: UUID, version: int) -> int:

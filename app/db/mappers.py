@@ -1,4 +1,3 @@
-import uuid
 from collections import defaultdict
 
 from sqlalchemy import delete, select
@@ -35,10 +34,8 @@ def replace_children(session: Session, building: Building) -> None:
 
 def insert_children(session: Session, building: Building) -> None:
     for floor in building.floors:
-        floor_id = uuid.uuid4()
         session.add(
             FloorRow(
-                id=floor_id,
                 building_id=building.id,
                 level=floor.level,
                 floor_name=floor.floor_name,
@@ -49,7 +46,7 @@ def insert_children(session: Session, building: Building) -> None:
                 RoomRow(
                     building_id=building.id,
                     id=room.id,
-                    floor_id=floor_id,
+                    floor_name=floor.floor_name,
                     name=room.name,
                     category=room.category,
                 )
@@ -61,19 +58,23 @@ def insert_children(session: Session, building: Building) -> None:
                 DoorRow(
                     building_id=building.id,
                     id=door.id,
-                    floor_id=floor_id,
-                    is_external=door.is_external,
+                    floor_name=floor.floor_name,
                     external_room_id=external_room_id,
                 )
             )
         session.flush()
+        seen_pairs: set[tuple[int, int]] = set()
         for room in floor.rooms.values():
-            for neighbor_id, door_id in room.adjacent_rooms.items():
+            for other_id, door_id in room.adjacent_rooms.items():
+                low, high = sorted((room.id, other_id))
+                if (low, high) in seen_pairs:
+                    continue
+                seen_pairs.add((low, high))
                 session.add(
                     AdjacencyRow(
                         building_id=building.id,
-                        room_id=room.id,
-                        neighbor_id=neighbor_id,
+                        room_id=low,
+                        neighbour_id=high,
                         door_id=door_id,
                     )
                 )
@@ -85,35 +86,37 @@ def load_building(session: Session, row: BuildingRow) -> Building:
     doors = session.scalars(select(DoorRow).where(DoorRow.building_id == row.id)).all()
     links = session.scalars(select(AdjacencyRow).where(AdjacencyRow.building_id == row.id)).all()
 
-    rooms_by_floor: dict[uuid.UUID, dict[int, Room]] = defaultdict(dict)
-    room_floor: dict[int, uuid.UUID] = {}
+    rooms_by_floor: dict[str, dict[int, Room]] = defaultdict(dict)
+    room_floor: dict[int, str] = {}
     for room_row in rooms:
-        rooms_by_floor[room_row.floor_id][room_row.id] = Room(
+        rooms_by_floor[room_row.floor_name][room_row.id] = Room(
             id=room_row.id,
             name=room_row.name,
             category=room_row.category,
         )
-        room_floor[room_row.id] = room_row.floor_id
+        room_floor[room_row.id] = room_row.floor_name
 
     for link in links:
-        floor_id = room_floor[link.room_id]
-        rooms_by_floor[floor_id][link.room_id].adjacent_rooms[link.neighbor_id] = link.door_id
+        floor_name = room_floor[link.room_id]
+        rooms_by_floor[floor_name][link.room_id].adjacent_rooms[link.neighbour_id] = link.door_id
+        rooms_by_floor[floor_name][link.neighbour_id].adjacent_rooms[link.room_id] = link.door_id
 
     door_members: dict[int, set[int]] = defaultdict(set)
     for link in links:
         if link.door_id is not None:
             door_members[link.door_id].add(link.room_id)
-            door_members[link.door_id].add(link.neighbor_id)
+            door_members[link.door_id].add(link.neighbour_id)
 
-    doors_by_floor: dict[uuid.UUID, dict[int, Door]] = defaultdict(dict)
+    doors_by_floor: dict[str, dict[int, Door]] = defaultdict(dict)
     for door_row in doors:
-        if door_row.is_external:
-            connects = frozenset({door_row.external_room_id}) if door_row.external_room_id else frozenset()
+        is_external = door_row.external_room_id is not None
+        if is_external:
+            connects = frozenset({door_row.external_room_id})
         else:
             connects = frozenset(door_members.get(door_row.id, set()))
-        doors_by_floor[door_row.floor_id][door_row.id] = Door(
+        doors_by_floor[door_row.floor_name][door_row.id] = Door(
             id=door_row.id,
-            is_external=door_row.is_external,
+            is_external=is_external,
             connects_rooms=connects,
         )
 
@@ -121,8 +124,8 @@ def load_building(session: Session, row: BuildingRow) -> Building:
         Floor(
             floor_name=floor_row.floor_name,
             level=floor_row.level,
-            rooms=rooms_by_floor.get(floor_row.id, {}),
-            doors=doors_by_floor.get(floor_row.id, {}),
+            rooms=rooms_by_floor.get(floor_row.floor_name, {}),
+            doors=doors_by_floor.get(floor_row.floor_name, {}),
         )
         for floor_row in floors
     ]

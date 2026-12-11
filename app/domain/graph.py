@@ -27,12 +27,16 @@ def building_from_draft(
 
     seen_rooms: set[int] = set()
     seen_doors: set[int] = set()
+    seen_floors: set[str] = set()
     floors: list[Floor] = []
 
     for floor_draft in draft.floors:
         floor_name = floor_draft.floor_name.strip()
         if not floor_name:
             raise InvalidBuilding("floor name is required")
+        if floor_name in seen_floors:
+            raise InvalidBuilding(f"floor {floor_name} is duplicated")
+        seen_floors.add(floor_name)
 
         rooms: dict[int, Room] = {}
         for room_draft in floor_draft.rooms:
