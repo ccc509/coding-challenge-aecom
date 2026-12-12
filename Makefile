@@ -1,4 +1,4 @@
-.PHONY: up down reset install test
+.PHONY: up down reset install test test-api
 
 up:
 	docker compose up --build
@@ -13,4 +13,7 @@ install:
 	pip install .
 
 test:
-	python -m pytest
+	python -m pytest -m "not integration"
+
+test-api:
+	python -m pytest -m integration

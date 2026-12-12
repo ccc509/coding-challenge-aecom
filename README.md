@@ -14,8 +14,9 @@ The service is implemented and runs in Docker.
 - Per-request database sessions, a building-row lock, and `version` on every write. A repeated add-door returns the existing door. A stale version returns `409`.
 - Keyset paging on the building list. The list does not load rooms.
 - OpenAPI docs at `/docs`.
+- Unit tests for the domain graph and API helpers, and API tests against Postgres.
 
-Tests, security, caching, and a read replica are not built yet.
+Security, caching, and a read replica are not built yet.
 
 ## Running
 
@@ -27,10 +28,14 @@ The [`Makefile`](Makefile) wraps Docker Compose and the local install. Run these
 | `make down` | `docker compose down`. Stops the containers and keeps the database volume |
 | `make reset` | `docker compose down -v`. Drops the volume so the next start loads the fixture again |
 | `make install` | `pip install .` into the active Python environment |
+| `make test` | Unit tests only (no database) |
+| `make test-api` | API tests against Postgres (`buildings_test`) |
 
 `make up` waits for Postgres, applies migrations, then seeds if the database is empty. The API listens on `http://localhost:8000`. `GET /health` returns `{"status": "ok"}`. Interactive docs are at `http://localhost:8000/docs`.
 
 `make down` keeps buildings, doors, and archives. `make reset` removes them.
+
+For tests, install the package with the dev extra in a Python 3.12 environment: `pip install -e ".[dev]"`. API tests need Postgres reachable on `localhost:5432` (for example `docker compose up -d db`). They use a separate database named `buildings_test` and skip with a clear message if Postgres is down.
 
 ## Technologies
 
@@ -229,12 +234,38 @@ The list cursor is `(created_at, id)`. `created_at` is set on insert and never c
 - **Lock one building row per write.** A shared repository instance would share one session across requests and create races. The engine pool is the shared resource.
 - **Page the building list.** Thousands of buildings must not return every room. The cursor is time plus id, not the UUID alone, so a new row does not appear inside an already-returned range.
 
-## Later
+## Tests
 
-Caching, a read replica, security, and tests are the next pass.
+pytest drives both suites. Unit tests stay in-process. API tests hit the real FastAPI app and Postgres.
 
-Writes stay on the primary when a replica is added. The write response is the copy the client can trust, because a replica can still be on the previous version. A cache is keyed by building id and `version`, and writes are not served from it.
+### Unit tests (`make test`)
 
-If one building grows to hundreds of thousands of rooms, room reads should be paged by floor. The building lock and the targeted door insert stay. An idempotency key on create is the follow-up for a double submit. Cross-floor doors, a route that creates an external door, and auth are open.
+No database. Coverage lives under `tests/domain/`, `tests/seed/`, `tests/api/`, and `tests/services/`.
 
-`/docs` is the API reference for the routes above. The test suite will cover the fixture graph, the version conflicts, and the seed running once.
+| Area | What it checks |
+|---|---|
+| Domain graph | `building_from_draft` / `validate` accept a valid floor (mutual doors, neighbor with no door, external door) and reject blank names, bad ids, duplicates, one-sided links, and broken door references. `plan_add_door` covers create-links, fill-existing, conflict, inconsistent links, missing room, and different floors |
+| Fixture loader | [`building_data(1).json`](building_data(1).json) loads, validates, and matches the README graph facts (room 17’s doors, room 6’s null neighbors, external door `127033`) |
+| API helpers | Cursor encode/decode; request schema trim and rejects; response sorting; exception handlers map to 404 / 409 / 422 / 503 |
+| Service | `get_building` raises `NotFound` when the repository returns `None`; `add_door` forwards arguments |
+
+### API tests (`make test-api`)
+
+FastAPI `TestClient` against `app.main:app`, marked `integration`. A dedicated database `buildings_test` is created if needed, migrated on session start, and truncated between tests so the one-time lifespan seed does not leak into assertions.
+
+| Area | What it checks |
+|---|---|
+| Health | `GET /health` returns `200` when Postgres answers |
+| Buildings | Create `201` with `version: 1`; get full tree; list summaries without rooms; unknown id `404`; invalid tree `422`; replace bumps version; stale version `409`; archive hides from list but get-by-id still works; write on archived `409`; keyset paging with `limit` and `cursor` |
+| Doors | Add door `201` and version +1; exact retry `200` without bumping version; unknown room `404`; stale version `409` |
+
+## Future improvements
+
+- **E2E tests** against the full Docker Compose stack (real `api` and `db` containers): health after startup, seeded fixture present, seed does not reload on restart, and a short happy-path create / add-door flow. Keep this suite thin; status-code matrices stay in the API tests above.
+- Lock-timeout `503` under a held building row lock.
+- Caching, a read replica, and security / auth.
+- Writes stay on the primary when a replica is added. The write response is the copy the client can trust, because a replica can still be on the previous version. A cache is keyed by building id and `version`, and writes are not served from it.
+- If one building grows to hundreds of thousands of rooms, room reads should be paged by floor. The building lock and the targeted door insert stay.
+- An idempotency key on create for double submit. Cross-floor doors and a route that creates an external door.
+
+`/docs` is the API reference for the routes above.
