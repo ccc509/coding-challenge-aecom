@@ -1,9 +1,9 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 
 from app.api.cursor import decode_cursor, encode_cursor
-from app.api.deps import BuildingServiceDep
+from app.api.deps import BuildingServiceDep, require_access_token
 from app.api.schemas.building import (
     BuildingCreate,
     BuildingListOut,
@@ -14,7 +14,11 @@ from app.api.schemas.building import (
     summary_out,
 )
 
-router = APIRouter(prefix="/buildings", tags=["buildings"])
+router = APIRouter(
+    prefix="/buildings",
+    tags=["buildings"],
+    dependencies=[Depends(require_access_token)],
+)
 
 
 @router.get("", response_model=BuildingListOut)

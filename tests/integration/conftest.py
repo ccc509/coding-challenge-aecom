@@ -8,7 +8,15 @@ ADMIN_URL = "postgresql+psycopg://buildings:buildings@localhost:5432/buildings"
 TEST_URL = "postgresql+psycopg://buildings:buildings@localhost:5432/buildings_test"
 TEST_DB_NAME = "buildings_test"
 
+TEST_ADMIN_USERNAME = "admin"
+TEST_ADMIN_PASSWORD = "test-admin-password"
+TEST_JWT_SECRET = "test-jwt-secret-at-least-32-bytes-long"
+
 os.environ["DATABASE_URL"] = TEST_URL
+os.environ["ADMIN_USERNAME"] = TEST_ADMIN_USERNAME
+os.environ["ADMIN_PASSWORD"] = TEST_ADMIN_PASSWORD
+os.environ["JWT_SECRET"] = TEST_JWT_SECRET
+os.environ["ACCESS_TOKEN_TTL_SECONDS"] = "900"
 
 
 def _ensure_test_database() -> None:
@@ -41,6 +49,30 @@ def pytest_collection_modifyitems(config, items) -> None:
             item.add_marker(skip)
 
 
+def set_admin_password(password: str) -> None:
+    from uuid import uuid4
+
+    from sqlalchemy import select
+
+    from app.auth.passwords import hash_password
+    from app.db.session import session_scope
+    from app.db.tables import UserRow
+
+    with session_scope() as session:
+        user = session.scalar(select(UserRow).where(UserRow.username == TEST_ADMIN_USERNAME))
+        password_hash = hash_password(password)
+        if user is None:
+            session.add(
+                UserRow(
+                    id=uuid4(),
+                    username=TEST_ADMIN_USERNAME,
+                    password_hash=password_hash,
+                )
+            )
+        else:
+            user.password_hash = password_hash
+
+
 @pytest.fixture(scope="session")
 def client():
     _ensure_test_database()
@@ -50,6 +82,13 @@ def client():
     from app.main import app
 
     with TestClient(app) as test_client:
+        set_admin_password(TEST_ADMIN_PASSWORD)
+        issued = test_client.post(
+            "/api/token",
+            json={"username": TEST_ADMIN_USERNAME, "password": TEST_ADMIN_PASSWORD},
+        )
+        assert issued.status_code == 200, issued.text
+        test_client.headers["Authorization"] = f"Bearer {issued.json()['access_token']}"
         yield test_client
 
 

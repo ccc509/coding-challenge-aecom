@@ -119,3 +119,14 @@ class AdjacencyRow(Base):
     room_id: Mapped[int] = mapped_column(Integer, primary_key=True)
     neighbour_id: Mapped[int] = mapped_column(Integer, primary_key=True)
     door_id: Mapped[int | None] = mapped_column(Integer)
+
+
+class UserRow(Base):
+    __tablename__ = "users"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    username: Mapped[str] = mapped_column(String, nullable=False, unique=True)
+    password_hash: Mapped[str] = mapped_column(String, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )

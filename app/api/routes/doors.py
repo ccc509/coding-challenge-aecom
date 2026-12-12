@@ -1,11 +1,15 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Depends, Response
 
-from app.api.deps import BuildingServiceDep
+from app.api.deps import BuildingServiceDep, require_access_token
 from app.api.schemas.building import DoorCreate, DoorWriteOut, door_out
 
-router = APIRouter(prefix="/buildings/{building_id}/doors", tags=["doors"])
+router = APIRouter(
+    prefix="/buildings/{building_id}/doors",
+    tags=["doors"],
+    dependencies=[Depends(require_access_token)],
+)
 
 
 @router.post("", response_model=DoorWriteOut)
