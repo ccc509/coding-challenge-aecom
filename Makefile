@@ -1,4 +1,4 @@
-.PHONY: up down reset install
+.PHONY: up down reset install test
 
 up:
 	docker compose up --build
@@ -11,3 +11,6 @@ reset:
 
 install:
 	pip install .
+
+test:
+	python -m pytest
