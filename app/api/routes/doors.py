@@ -1,10 +1,9 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Response
 
-from app.api.deps import get_building_service
+from app.api.deps import BuildingServiceDep
 from app.api.schemas.building import DoorCreate, DoorWriteOut, door_out
-from app.services.building_service import BuildingService
 
 router = APIRouter(prefix="/buildings/{building_id}/doors", tags=["doors"])
 
@@ -14,7 +13,7 @@ def add_door(
     building_id: UUID,
     body: DoorCreate,
     response: Response,
-    service: BuildingService = Depends(get_building_service),
+    service: BuildingServiceDep,
 ) -> DoorWriteOut:
     result = service.add_door(building_id, body.version, body.id, body.room_ids)
     response.status_code = 201 if result.created else 200
