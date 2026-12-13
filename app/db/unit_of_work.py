@@ -8,14 +8,15 @@ from app.repositories.sqlalchemy_building_repository import SqlAlchemyBuildingRe
 class SqlAlchemyUnitOfWork:
     """One database transaction with a repository bound to its session.
 
-    A read-only unit runs at repeatable read, so a full-tree read sees one snapshot.
-    A write unit stays at read committed and takes row locks through the repository.
+    A read-only unit is a read-only transaction at repeatable read, so a full-tree read
+    sees one snapshot. A write unit stays at read committed and takes row locks through
+    the repository.
     """
 
     buildings: SqlAlchemyBuildingRepository
 
     def __init__(self, *, read_only: bool = False) -> None:
-        self._scope = session_scope("REPEATABLE READ" if read_only else None)
+        self._scope = session_scope(read_only=read_only)
 
     def __enter__(self) -> Self:
         session = self._scope.__enter__()

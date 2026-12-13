@@ -14,6 +14,7 @@ The service is implemented and runs in Docker.
 - SQLAlchemy repository, Alembic migration, and a one-time seed. Startup migrates, then loads the fixture only when `buildings` is empty.
 - Per-request database sessions, a building-row lock, and `version` on every write. A repeated add-door returns the existing door. A stale version returns `409`.
 - Keyset paging on the building list. The list does not load rooms.
+- Input limits, request-size cap, and `503` back-pressure when the database is busy, so bad or heavy requests fail fast with the right status. See [Robustness](#robustness).
 - OpenAPI docs at `/docs`.
 - Username and password exchanged for a 15-minute bearer token. Building and door routes require it. Health does not.
 - Unit tests for the domain graph, tokens, and API helpers, and API tests against Postgres.
@@ -88,7 +89,7 @@ For tests, install the package with the dev extra in a Python 3.12 environment: 
 
 FastAPI is the web framework because the routes are thin, the request bodies are typed, and `/docs` is generated from those types. SQLAlchemy stays behind a repository interface, so the domain does not import it. Postgres is there for transactions, row locks, and constraints. The data file is small. The database earns its place by keeping concurrent edits consistent and by making the stack runnable as two containers.
 
-Flask would be a smaller router with the same pieces assembled by hand. Django would bring a full application stack this service does not need. A process-wide singleton repository is not used. The SQLAlchemy engine is the one shared object per process, and it only owns the connection pool (`pool_size` 5, `max_overflow` 10). Each request gets its own session and its own repository. The session closes in a `finally` block, so a failed request rolls back and releases its locks.
+Flask would be a smaller router with the same pieces assembled by hand. Django would bring a full application stack this service does not need. A process-wide singleton repository is not used. The SQLAlchemy engine is the one shared object per process, and it only owns the connection pool (`DB_POOL_SIZE` 5, `DB_MAX_OVERFLOW` 10). A request that finds every connection busy waits up to `DB_POOL_TIMEOUT` (5 seconds) and then gets `503` with `Retry-After`, so a burst becomes back-pressure and not a pile of hung requests. Each request gets its own session and its own repository. The session closes in a `finally` block, so a failed request rolls back and releases its locks.
 
 ## Layout
 
@@ -220,9 +221,28 @@ The door route sits under the building because room `17` can exist in more than 
 | Unknown building or room                                                                 | `404`  |
 | Archived building, stale `version`, duplicate door id, or a second door on the same pair | `409`  |
 | Broken tree, duplicate floor name, rooms on different floors, or the same room twice     | `422`  |
-| Building lock not granted within 2 seconds                                               | `503`  |
+| A value over the limits below, such as a room id of 3 billion or a 300-character name    | `422`  |
+| Request body over `MAX_BODY_BYTES` (10 MB)                                               | `413`  |
+| Building lock not granted within `LOCK_TIMEOUT` (2s), a statement over `STATEMENT_TIMEOUT` (10s), or no free connection within `DB_POOL_TIMEOUT` (5s) | `503` with `Retry-After: 1` |
 | Wrong username or password on `POST /api/token`                                          | `401`  |
 | Missing, expired, or altered bearer token                                                | `401`  |
+
+### Limits
+
+The domain, the request schemas, and the database columns share one set of limits (`app/domain/limits.py`), so an oversized value is a `422` and never a database error.
+
+| Value | Limit |
+| --- | --- |
+| Room, door, and neighbor ids | 1 to 2,147,483,647 (32-bit, as in the database) |
+| `level` | 32-bit integer |
+| `version` | 1 to 9,223,372,036,854,775,807 (bigint) |
+| Building, floor, and room names | 200 characters, after trimming |
+| Room category | 100 characters, after trimming |
+| Floors per building | 1,000 |
+| Rooms per floor | 50,000 |
+| Doors per floor | 100,000 |
+| Neighbors per room | 1,000 |
+| Request body | `MAX_BODY_BYTES`, 10 MB. A declared length is rejected before the body is read, and a chunked body is stopped as it is read |
 
 A retry of the same door, same id and same two rooms, returns `200` with that door and the current version. That covers a client whose first success response was lost. The same door id with a different pair stays `409`.
 
@@ -259,7 +279,7 @@ The list query never loads rooms. Replacing a building compares the stored tree 
 
 Hundreds of calls a minute is a few requests a second. One API process and one Postgres are enough for that rate. Millions of rooms is a data-size problem, which is why reads and door writes stay scoped to one building.
 
-Writes run at read committed. A full-building read runs at repeatable read, so its queries share one snapshot. The list and the health check are each one statement.
+Writes run at read committed. A full-building read is a read-only transaction at repeatable read, so its queries share one snapshot and cannot write. The list and the health check are each one statement. `lock_timeout` and `statement_timeout` are set once per connection, in the connection options, so a request pays no extra round trip for them. A scope that changes the isolation level hands its connection back to the pool at the default level.
 
 Every write locks the building row with `SELECT … FOR UPDATE` when it loads the building, then writes child rows. A request touches one building, so two requests cannot deadlock by locking two parents in opposite orders. `archived_at` comes from the service clock, which is set once per request. `id` is the column default `gen_random_uuid()` on insert. `created_at` is the column default `now()` on insert. `updated_at` is Postgres `now()` on each write.
 
@@ -269,11 +289,50 @@ Inside the locked transaction the write:
 2. Asks the aggregate to make the change. It returns the existing door when this add-door is an exact retry, and raises `409` when `version` does not match or the building is archived. Other rule failures are `404`, `409`, or `422`. Any failure rolls back.
 3. Saves the changes the aggregate recorded: the targeted rows for a door, a delete and reinsert for a replace. `version` is written from the aggregate. The row lock already makes the version check final, so there is no second `WHERE version = ?` check.
 
-This covers two clients saving an old tree, an add-door landing in the middle of a replace, two doors on one pair, a GET mixing old floors with new rooms, and an edit queued behind an archive. Primary keys turn a duplicate room or door id into `409` if two requests ever pass the in-memory check. A lock that is not granted within 2 seconds returns `503`.
+This covers two clients saving an old tree, an add-door landing in the middle of a replace, two doors on one pair, a GET mixing old floors with new rooms, and an edit queued behind an archive. A unique-key violation is `409`. Any other constraint violation means the domain allowed something the database refuses, so it is logged with the constraint name and returns `500`, not a `409` that blames the client. A lock that is not granted within `LOCK_TIMEOUT`, a statement over `STATEMENT_TIMEOUT`, and a pool with no free connection all return `503` with `Retry-After`. Reads take no row lock, so they keep working while a writer holds the building.
+
+The service is a set of synchronous routes. FastAPI runs them on a thread pool of about 40 threads, and the database pool is 15 connections. The pool is the limit that matters: a thread without a connection waits up to `DB_POOL_TIMEOUT` and then answers `503`. Raise `DB_POOL_SIZE` and `DB_MAX_OVERFLOW` together with the Postgres `max_connections` when running several API processes.
 
 A retried full-tree update returns `409` because the version has moved. The client refetches. Two creates from a double submit insert two buildings.
 
 The list cursor is `(created_at, id)`. `created_at` is set on insert and never changed, so a building created while a client is paging sorts after the cursor. A building archived between pages drops out of the next page.
+
+## Robustness
+
+A robust service does three things when something goes wrong: it blames the right party, it fails quickly and cleanly, and it never leaves half-written data. This section lists the failures the service is built for, what happens to each one, and the test that proves it. Each row is a case that used to fail badly: a `500`, a misleading `409`, or a request that hung.
+
+| Failure | What happens now | Why it helps | Test |
+| --- | --- | --- | --- |
+| A client sends a room id of 3 billion, a 10,000-character name, or `version` 2^70 | `422` with the field and the reason | The database columns are 32-bit and 64-bit integers, so the value used to get as far as Postgres and come back as a server error. The client could not tell what was wrong, and the logs filled with errors that were not bugs. The limits are checked at the edge and again in the domain, so no entry point (HTTP, seed, a future importer) can skip them | `test_limits.py` |
+| A client sends a body of hundreds of megabytes, or an endless chunked stream | `413` before the body is parsed, or as soon as the count passes the limit | Parsing a huge JSON body costs memory and CPU on a shared worker. The cap also bounds how long a write can hold the building lock | `test_middleware.py`, `test_limits.py` |
+| A request carries more floors, rooms, doors, or neighbors than the limits allow | `422` | The cost of one write is bounded, so a single request cannot starve every other request | `test_limits.py` |
+| Two clients write the same building at once | One succeeds. The rest get `409 stale version`. Nothing is half-written | The building row is locked while it is loaded, so the version check and the write cannot interleave. The client re-reads and retries | `test_concurrency.py` |
+| A client retries a door request after a timeout | Every retry succeeds, and the door is created once | The retry is recognized by door id and rooms, so a lost response does not turn into a `409` | `test_concurrency.py` |
+| A writer holds the building lock for a long time | Other writers wait up to `LOCK_TIMEOUT`, then get `503` with `Retry-After`. Reads and `/health` are unaffected | A stuck writer cannot pile up requests until the process runs out of threads. The client is told to retry | `test_concurrency.py` |
+| A query runs too long | The database cancels it at `STATEMENT_TIMEOUT` and the client gets `503` | One slow statement cannot hold a connection and its locks forever | `test_session.py` checks that the cancel is reported as `503`. Postgres does the cancelling, and no test runs a slow query |
+| A traffic burst uses every database connection | A request waits up to `DB_POOL_TIMEOUT`, then gets `503` with `Retry-After`. Before, it waited 30 seconds and then failed with an unhandled error | The service sheds load quickly and recovers by itself when the burst ends, instead of holding hundreds of hung requests | `test_session.py` |
+| A database constraint rejects a write | A duplicate key is `409`. Any other violation is logged with its constraint name and returns `500` | Before, every violation was reported as `409`, so a bug in the service looked like a client mistake and nobody was alerted. Now `409` always means the client can fix it, and `500` in the logs always means a bug | `test_session.py` |
+| A write fails halfway | The whole transaction rolls back. The version does not move and no partial rows remain | A client never sees a building that is part old, part new | `test_concurrency.py` checks that a rejected write leaves the version and rows unchanged. `test_replace_diff.py` checks that a replace stores exactly what a create would. No test makes the database fail in the middle of a write |
+| A read-only request tries to write, or leaves a connection in a special mode | A read-only transaction refuses writes. The pooled connection is handed back at the default isolation | A bug in a read path cannot change data, and one request's settings cannot leak into the next | `test_limits.py` (`test_server_side_session_settings`) |
+| A timeout setting is mistyped, or carries extra connection options | The service refuses to start | The values go into the connection options, so only a number with `ms`, `s`, or `min` is accepted | `test_session.py` |
+
+Two design choices keep these protections in one place:
+
+- **The status code comes from one mapping.** Domain and database failures are turned into `404`, `409`, `422`, and `503` in the exception handlers and in `session_scope`, so a route cannot report the same failure two ways.
+- **Every limit has one source.** `app/domain/limits.py` feeds the domain checks, the request schemas, and the documented table above. Changing a limit is one edit.
+
+### Checking that the tests catch regressions
+
+The concurrency tests only mean something if they fail when the protection is gone. Removing the row lock from `SqlAlchemyBuildingRepository.get` makes 4 of the 9 concurrency tests fail on every run, and restoring it brings them back. The tests pass on repeated runs with the lock in place.
+
+### What is not covered yet
+
+- **No load test.** The `503` back-pressure is tested with a small pool, not under real load, so the pool defaults are untuned. A load test is the next step, with the numbers in this README.
+- **No rate limit.** Login and writes are not limited per client, so one client can still use the whole pool.
+- **Liveness and readiness are one check.** `/health` is a database ping. A database outage fails it even though the process is fine, so an orchestrator would restart healthy API containers.
+- **No failure injection.** No test breaks the database in the middle of a write or kills a connection. The rollback relies on `session_scope`, which is covered for the error mappings only.
+- **Corrupt stored data is a `500`.** A tree that fails the domain checks when loaded means the data was changed outside the service. The service reports it and does not try to repair it.
+- **A `500` is still possible.** A constraint violation other than a unique key, a failed connection, or a bug returns `500`. That is intended: those are the cases the service should not hide.
 
 ## Decisions
 
@@ -312,6 +371,8 @@ No database. Coverage lives under `tests/domain/`, `tests/seed/`, `tests/api/`, 
 | Fixture loader | [`building_data(1).json`](<building_data(1).json>) loads through the fixture model, validates, and matches the README graph facts (room 17’s doors, room 6’s null neighbors, external door `127033`)                                                                                                                                                  |
 | API helpers    | Cursor encode/decode; request schema trim and rejects; response sorting; exception handlers map to 404 / 409 / 422 / 503                                                                                                                                                                                                    |
 | Service        | Every use case against an in-memory unit of work: lock only on writes, save only when something changed, `404` / `409` / `422` paths, and the clock and id supplied by the service |
+| Session errors | A unique violation is `409`; other constraint violations are logged and re-raised; lock and statement timeouts and an exhausted pool are `DatabaseBusy`; other database errors are not hidden; duration settings reject anything that is not a number with `ms`, `s`, or `min` |
+| Body limit     | A declared length over the limit is `413`; a chunked body is stopped at the limit; bodies within it pass |
 | Auth           | Argon2id verify; generated password when `ADMIN_PASSWORD` is blank; JWT round trip, expiry, wrong secret, tamper, `alg: none`, and a missing `typ`                                                                                                                                                                          |
 
 ### API tests (`make test-api`)
@@ -326,12 +387,15 @@ FastAPI `TestClient` against `app.main:app`, marked `integration`. A dedicated d
 | Doors     | Add door `201` and version +1; exact retry `200` without bumping version; unknown room `404`; stale version `409`                                                                                                                                                                   |
 | Fixture shape | The fixture file posts unchanged and stores the same tree as its API-shape copy; it replaces a building; the room `doors` list is optional; mismatched keys, door lists, and neighbors, and a second door on one pair, are `422`; errors are reported against the fixture shape |
 | Rename    | `PATCH` changes the name and version and leaves the tree; stale version and archived building are `409`; blank name `422`; unknown building `404` |
+| Limits | Out-of-range ids, levels, versions, names, and categories are `422` on every write, in both body shapes; the largest allowed values are stored; a body over the limit is `413` |
+| Concurrency | Eight threads race renames, doors on one pair, retries of one door, doors on different pairs, and every kind of write from one version: exactly one wins and the rest are `409`, retries all succeed and create the door once, writers on different buildings do not wait. The same tests fail when the row lock is removed |
+| Busy database | A held building lock gives `503` with `Retry-After` while reads and `/health` still work, and the write succeeds once the lock is released; a failed write leaves no partial rows |
+| Session | Server timeouts are applied per connection; a read-only scope is read-only at repeatable read and the pooled connection comes back at read committed |
 | Replace diff | Eight replacements (rename, drop and add rooms, doors, and floors, move a room between floors, swap doors, move an external door, no change) each store the same tree as a fresh create. An unchanged room and its adjacency rows are not rewritten |
 
 ## Future improvements
 
 - **E2E tests** against the full Docker Compose stack (real `api` and `db` containers): health after startup, seeded fixture present, seed does not reload on restart, and a short happy-path create / add-door flow. Keep this suite thin; status-code matrices stay in the API tests above.
-- Lock-timeout `503` under a held building row lock.
 - Caching and a read replica.
 - **Read production secrets from a secret manager.** The platform injects `DATABASE_URL`, `JWT_SECRET`, and `ADMIN_PASSWORD` when the process starts. Host, port, database name, pool size, and the timeouts stay in deploy config. This service keeps reading the environment. A production deploy omits the `buildings:buildings` default on `Settings.database_url`, so startup fails when that secret is missing. Short-lived database credentials (Vault database secrets, RDS IAM auth, or Cloud SQL IAM) supply the password in the URL when the platform can issue them. The local Compose password and the fixed secrets in the API tests stay as they are.
 - Login rate limits, a way to cancel a token before it expires, TLS, and an identity provider once more than one person calls the API. A second user needs a check on the building, not only a valid token.

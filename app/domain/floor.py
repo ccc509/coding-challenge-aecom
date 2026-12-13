@@ -2,6 +2,7 @@ from collections.abc import Iterable, Mapping
 from types import MappingProxyType
 
 from app.domain.errors import Conflict, InvalidBuilding
+from app.domain.limits import MAX_LEVEL, MAX_NAME_LENGTH, MIN_LEVEL
 from app.domain.models import Adjacency, Door, Neighbor, Room
 
 
@@ -25,6 +26,10 @@ class Floor:
         cleaned = name.strip()
         if not cleaned:
             raise InvalidBuilding("floor name is required")
+        if len(cleaned) > MAX_NAME_LENGTH:
+            raise InvalidBuilding(f"floor name must be at most {MAX_NAME_LENGTH} characters")
+        if not MIN_LEVEL <= level <= MAX_LEVEL:
+            raise InvalidBuilding(f"level must be between {MIN_LEVEL} and {MAX_LEVEL}")
         self._name = cleaned
         self._level = level
         self._rooms: dict[int, Room] = {}

@@ -10,6 +10,14 @@ from datetime import datetime
 from uuid import UUID
 
 from app.domain.errors import InvalidBuilding
+from app.domain.limits import MAX_CATEGORY_LENGTH, MAX_ID, MAX_NAME_LENGTH
+
+
+def _check_id(value: int, what: str) -> None:
+    if value <= 0:
+        raise InvalidBuilding(f"{what} must be positive")
+    if value > MAX_ID:
+        raise InvalidBuilding(f"{what} must be at most {MAX_ID}")
 
 
 @dataclass(frozen=True)
@@ -19,12 +27,17 @@ class Room:
     category: str
 
     def __post_init__(self) -> None:
-        if self.id <= 0:
-            raise InvalidBuilding("room id must be positive")
+        _check_id(self.id, "room id")
         name = self.name.strip()
         category = self.category.strip()
         if not name or not category:
             raise InvalidBuilding("room name and category are required")
+        if len(name) > MAX_NAME_LENGTH:
+            raise InvalidBuilding(f"room name must be at most {MAX_NAME_LENGTH} characters")
+        if len(category) > MAX_CATEGORY_LENGTH:
+            raise InvalidBuilding(
+                f"room category must be at most {MAX_CATEGORY_LENGTH} characters"
+            )
         object.__setattr__(self, "name", name)
         object.__setattr__(self, "category", category)
 
@@ -37,10 +50,9 @@ class Door:
     connects_rooms: frozenset[int]
 
     def __post_init__(self) -> None:
-        if self.id <= 0:
-            raise InvalidBuilding("door id must be positive")
-        if any(room_id <= 0 for room_id in self.connects_rooms):
-            raise InvalidBuilding("door room id must be positive")
+        _check_id(self.id, "door id")
+        for room_id in self.connects_rooms:
+            _check_id(room_id, "door room id")
         if len(self.connects_rooms) not in (1, 2):
             raise InvalidBuilding(f"door {self.id} must connect one or two rooms")
 

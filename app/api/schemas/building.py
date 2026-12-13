@@ -1,7 +1,8 @@
 from datetime import datetime
+from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from app.domain.building import Building
 from app.domain.drafts import (
@@ -12,66 +13,61 @@ from app.domain.drafts import (
     RoomDraft,
 )
 from app.domain.floor import Floor
+from app.domain.limits import (
+    MAX_CATEGORY_LENGTH,
+    MAX_DOORS_PER_FLOOR,
+    MAX_FLOORS,
+    MAX_ID,
+    MAX_LEVEL,
+    MAX_NAME_LENGTH,
+    MAX_NEIGHBORS_PER_ROOM,
+    MAX_ROOMS_PER_FLOOR,
+    MAX_VERSION,
+    MIN_LEVEL,
+)
 from app.domain.models import BuildingSummary, Door
 
-
-def required_text(value: str) -> str:
-    stripped = value.strip()
-    if not stripped:
-        raise ValueError("must not be blank")
-    return stripped
+# Bounds mirror `app.domain.limits`, so an oversized value is a 422 here and never a
+# database error later. Text is trimmed before its length is checked.
+EntityId = Annotated[int, Field(gt=0, le=MAX_ID)]
+Level = Annotated[int, Field(ge=MIN_LEVEL, le=MAX_LEVEL)]
+Version = Annotated[int, Field(ge=1, le=MAX_VERSION)]
+Name = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_NAME_LENGTH)
+]
+Category = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_CATEGORY_LENGTH)
+]
 
 
 class AdjacentRoomIn(BaseModel):
-    room_id: int = Field(gt=0)
-    door_id: int | None = None
-
-    @field_validator("door_id")
-    @classmethod
-    def door_id_positive(cls, value: int | None) -> int | None:
-        if value is not None and value <= 0:
-            raise ValueError("door id must be positive")
-        return value
+    room_id: EntityId
+    door_id: EntityId | None = None
 
 
 class RoomIn(BaseModel):
-    id: int = Field(gt=0)
-    name: str
-    category: str
-    adjacent_rooms: list[AdjacentRoomIn]
-
-    @field_validator("name", "category")
-    @classmethod
-    def text_required(cls, value: str) -> str:
-        return required_text(value)
+    id: EntityId
+    name: Name
+    category: Category
+    adjacent_rooms: list[AdjacentRoomIn] = Field(max_length=MAX_NEIGHBORS_PER_ROOM)
 
 
 class DoorIn(BaseModel):
-    id: int = Field(gt=0)
+    id: EntityId
     is_external: bool
-    connects_rooms: list[int] = Field(min_length=1, max_length=2)
+    connects_rooms: list[EntityId] = Field(min_length=1, max_length=2)
 
 
 class FloorIn(BaseModel):
-    floor_name: str
-    level: int
-    rooms: list[RoomIn]
-    doors: list[DoorIn]
-
-    @field_validator("floor_name")
-    @classmethod
-    def floor_name_required(cls, value: str) -> str:
-        return required_text(value)
+    floor_name: Name
+    level: Level
+    rooms: list[RoomIn] = Field(max_length=MAX_ROOMS_PER_FLOOR)
+    doors: list[DoorIn] = Field(max_length=MAX_DOORS_PER_FLOOR)
 
 
 class BuildingCreate(BaseModel):
-    name: str
-    floors: list[FloorIn]
-
-    @field_validator("name")
-    @classmethod
-    def name_required(cls, value: str) -> str:
-        return required_text(value)
+    name: Name
+    floors: list[FloorIn] = Field(max_length=MAX_FLOORS)
 
     def to_draft(self) -> BuildingDraft:
         return BuildingDraft(
@@ -107,32 +103,25 @@ class BuildingCreate(BaseModel):
 
 
 class BuildingReplace(BuildingCreate):
-    version: int = Field(ge=1)
+    version: Version
 
 
 class VersionBody(BaseModel):
-    version: int = Field(ge=1)
+    version: Version
 
 
 class BuildingPatch(VersionBody):
-    name: str
-
-    @field_validator("name")
-    @classmethod
-    def name_required(cls, value: str) -> str:
-        return required_text(value)
+    name: Name
 
 
 class DoorCreate(BaseModel):
-    id: int = Field(gt=0)
-    room_ids: tuple[int, int]
-    version: int = Field(ge=1)
+    id: EntityId
+    room_ids: tuple[EntityId, EntityId]
+    version: Version
 
     @field_validator("room_ids")
     @classmethod
-    def distinct_positive_rooms(cls, value: tuple[int, int]) -> tuple[int, int]:
-        if value[0] <= 0 or value[1] <= 0:
-            raise ValueError("room ids must be positive")
+    def distinct_rooms(cls, value: tuple[int, int]) -> tuple[int, int]:
         if value[0] == value[1]:
             raise ValueError("room ids must be different")
         return value

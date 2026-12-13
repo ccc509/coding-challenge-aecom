@@ -5,6 +5,7 @@ from uuid import UUID
 
 from app.domain.errors import Conflict, InvalidBuilding, NotFound
 from app.domain.floor import Floor
+from app.domain.limits import MAX_NAME_LENGTH
 from app.domain.models import Adjacency, Door
 
 
@@ -189,6 +190,8 @@ def _clean_name(name: str) -> str:
     cleaned = name.strip()
     if not cleaned:
         raise InvalidBuilding("name is required")
+    if len(cleaned) > MAX_NAME_LENGTH:
+        raise InvalidBuilding(f"name must be at most {MAX_NAME_LENGTH} characters")
     return cleaned
 
 

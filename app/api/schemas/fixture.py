@@ -8,9 +8,9 @@ same path into the domain.
 
 from collections import defaultdict
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, model_validator
 
-from app.api.schemas.building import required_text
+from app.api.schemas.building import Category, EntityId, Level, Name, Version
 from app.domain.drafts import (
     AdjacentRoomDraft,
     BuildingDraft,
@@ -18,37 +18,33 @@ from app.domain.drafts import (
     FloorDraft,
     RoomDraft,
 )
+from app.domain.limits import (
+    MAX_DOORS_PER_FLOOR,
+    MAX_FLOORS,
+    MAX_NEIGHBORS_PER_ROOM,
+    MAX_ROOMS_PER_FLOOR,
+)
 
 
 class FixtureRoomIn(BaseModel):
-    id: int = Field(gt=0)
-    name: str
-    category: str
-    adjacent_rooms: list[int]
-    doors: list[int] | None = None
-
-    @field_validator("name", "category")
-    @classmethod
-    def text_required(cls, value: str) -> str:
-        return required_text(value)
+    id: EntityId
+    name: Name
+    category: Category
+    adjacent_rooms: list[EntityId] = Field(max_length=MAX_NEIGHBORS_PER_ROOM)
+    doors: list[EntityId] | None = Field(default=None, max_length=MAX_DOORS_PER_FLOOR)
 
 
 class FixtureDoorIn(BaseModel):
-    id: int = Field(gt=0)
+    id: EntityId
     is_external: bool
-    connects_rooms: list[int] = Field(min_length=1, max_length=2)
+    connects_rooms: list[EntityId] = Field(min_length=1, max_length=2)
 
 
 class FixtureFloorIn(BaseModel):
-    floor_name: str
-    level: int
-    rooms: dict[int, FixtureRoomIn]
-    doors: dict[int, FixtureDoorIn]
-
-    @field_validator("floor_name")
-    @classmethod
-    def floor_name_required(cls, value: str) -> str:
-        return required_text(value)
+    floor_name: Name
+    level: Level
+    rooms: dict[int, FixtureRoomIn] = Field(max_length=MAX_ROOMS_PER_FLOOR)
+    doors: dict[int, FixtureDoorIn] = Field(max_length=MAX_DOORS_PER_FLOOR)
 
     @model_validator(mode="after")
     def check_keys_and_door_lists(self) -> "FixtureFloorIn":
@@ -115,13 +111,8 @@ class FixtureFloorIn(BaseModel):
 
 
 class FixtureBuildingIn(BaseModel):
-    name: str
-    floors: list[FixtureFloorIn]
-
-    @field_validator("name")
-    @classmethod
-    def name_required(cls, value: str) -> str:
-        return required_text(value)
+    name: Name
+    floors: list[FixtureFloorIn] = Field(max_length=MAX_FLOORS)
 
     def to_draft(self) -> BuildingDraft:
         return BuildingDraft(
@@ -130,4 +121,4 @@ class FixtureBuildingIn(BaseModel):
 
 
 class FixtureBuildingReplace(FixtureBuildingIn):
-    version: int = Field(ge=1)
+    version: Version

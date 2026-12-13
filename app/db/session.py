@@ -1,52 +1,79 @@
+import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine
 from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db.errors import DatabaseBusy
 from app.domain.errors import Conflict
 
+logger = logging.getLogger(__name__)
+
 settings = get_settings()
 
+UNIQUE_VIOLATION = "23505"
+LOCK_NOT_AVAILABLE = "55P03"
+QUERY_CANCELED = "57014"
+
+# The timeouts are set once per connection, so a request pays no extra round trip for them.
 engine = create_engine(
     settings.database_url,
-    pool_size=5,
-    max_overflow=10,
+    pool_size=settings.db_pool_size,
+    max_overflow=settings.db_max_overflow,
+    pool_timeout=settings.db_pool_timeout,
     pool_pre_ping=True,
+    connect_args={
+        "options": (
+            f"-c lock_timeout={settings.lock_timeout} "
+            f"-c statement_timeout={settings.statement_timeout}"
+        )
+    },
 )
 
 
-def _timeout_sql(name: str, value: str) -> str:
-    if not value or any(character.isspace() for character in value):
-        raise RuntimeError(f"invalid {name}")
-    allowed = set("0123456789abcdefghijklmnopqrstuvwxyz")
-    if any(character not in allowed for character in value):
-        raise RuntimeError(f"invalid {name}")
-    return f"SET LOCAL {name} = '{value}'"
+def _sqlstate(exc: IntegrityError | OperationalError) -> str | None:
+    return getattr(exc.orig, "sqlstate", None)
 
 
 @contextmanager
-def session_scope(isolation: str | None = None) -> Iterator[Session]:
+def session_scope(*, read_only: bool = False) -> Iterator[Session]:
+    """One transaction. It commits on a clean exit and rolls back otherwise.
+
+    A read-only scope is a read-only transaction at repeatable read, so every query in it
+    sees one snapshot. Anything else runs at read committed.
+    """
     session = Session(engine)
     try:
-        if isolation is not None:
-            session.execute(text(f"SET TRANSACTION ISOLATION LEVEL {isolation}"))
-        session.execute(text(_timeout_sql("lock_timeout", settings.lock_timeout)))
-        session.execute(text(_timeout_sql("statement_timeout", settings.statement_timeout)))
+        if read_only:
+            session.connection(
+                execution_options={
+                    "isolation_level": "REPEATABLE READ",
+                    "postgresql_readonly": True,
+                }
+            )
         yield session
         session.commit()
     except IntegrityError as exc:
         session.rollback()
-        raise Conflict("building data conflicts with an existing row") from exc
+        if _sqlstate(exc) == UNIQUE_VIOLATION:
+            raise Conflict("a row with that key already exists") from exc
+        # The domain checks every rule the database enforces, so any other violation is a
+        # bug. Report it as a server error instead of blaming the client.
+        constraint = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
+        logger.error("unexpected integrity error on constraint %s: %s", constraint, exc.orig)
+        raise
     except OperationalError as exc:
         session.rollback()
-        sqlstate = getattr(exc.orig, "sqlstate", None)
-        if sqlstate in {"55P03", "57014"}:
+        if _sqlstate(exc) in {LOCK_NOT_AVAILABLE, QUERY_CANCELED}:
             raise DatabaseBusy("database is busy") from exc
         raise
+    except PoolTimeout as exc:
+        session.rollback()
+        raise DatabaseBusy("database is busy") from exc
     except Exception:
         session.rollback()
         raise

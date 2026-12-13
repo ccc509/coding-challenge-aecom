@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.api.errors import register_exception_handlers
+from app.api.middleware import BodySizeLimitMiddleware
 from app.api.routes.buildings import router as buildings_router
 from app.api.routes.doors import router as doors_router
 from app.api.routes.health import router as health_router
@@ -31,6 +32,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="Building Management API", lifespan=lifespan)
 register_exception_handlers(app)
+app.add_middleware(BodySizeLimitMiddleware, max_bytes=get_settings().max_body_bytes)
 app.include_router(health_router)
 app.include_router(token_router, prefix="/api")
 app.include_router(buildings_router, prefix="/api")
