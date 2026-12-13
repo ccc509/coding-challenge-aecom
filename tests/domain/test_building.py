@@ -3,7 +3,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.domain.building import Archived, Building, DoorAdded, Replaced
+from app.domain.building import Archived, Building, DoorAdded, Renamed, Replaced
 from app.domain.errors import Conflict, InvalidBuilding, NotFound
 from app.domain.floor import Floor
 from app.domain.models import Adjacency, Door, Neighbor, Room
@@ -147,11 +147,12 @@ class TestAddDoor:
 class TestReplace:
     def test_swaps_name_and_floors_and_bumps_version(self):
         building = _building()
+        before = building.floors
         building.replace(expected_version=1, name=" New ", floors=[_floor("X", rooms=(7,))])
         assert building.name == "New"
         assert [floor.name for floor in building.floors] == ["X"]
         assert building.version == 2
-        assert building.pull_changes() == [Replaced()]
+        assert building.pull_changes() == [Replaced(previous=before)]
 
     def test_replaced_floors_serve_later_add_door_calls(self):
         building = _building()
@@ -199,3 +200,28 @@ class TestArchive:
     def test_stale_version(self):
         with pytest.raises(Conflict, match="stale version"):
             _building().archive(expected_version=3, now=NOW)
+
+
+class TestRename:
+    def test_changes_only_the_name_and_bumps_version(self):
+        building = _building()
+        floors = building.floors
+        building.rename(expected_version=1, name=" Tower ")
+        assert (building.name, building.version) == ("Tower", 2)
+        assert building.floors == floors
+        assert building.pull_changes() == [Renamed()]
+
+    def test_blank_name_changes_nothing(self):
+        building = _building()
+        with pytest.raises(InvalidBuilding, match="name is required"):
+            building.rename(expected_version=1, name="  ")
+        assert (building.name, building.version) == ("HQ", 1)
+        assert building.pull_changes() == []
+
+    def test_stale_and_archived(self):
+        building = _building()
+        with pytest.raises(Conflict, match="stale version"):
+            building.rename(expected_version=4, name="X")
+        building.archive(expected_version=1, now=NOW)
+        with pytest.raises(Conflict, match="archived"):
+            building.rename(expected_version=2, name="X")

@@ -8,7 +8,8 @@ The fixture is [`building_data(1).json`](<building_data(1).json>): one building,
 
 The service is implemented and runs in Docker.
 
-- FastAPI routes for health, building list, fetch, create, full-tree replace, archive, and add-door.
+- FastAPI routes for health, building list, fetch, create, full-tree replace, rename, archive, and add-door.
+- Create and replace accept the fixture file as it is, or the list-based API shape.
 - Domain checks for the neighbor graph, including neighbors with no door and external door `127033`.
 - SQLAlchemy repository, Alembic migration, and a one-time seed. Startup migrates, then loads the fixture only when `buildings` is empty.
 - Per-request database sessions, a building-row lock, and `version` on every write. A repeated add-door returns the existing door. A stale version returns `409`.
@@ -193,14 +194,24 @@ Building and door routes require `Authorization: Bearer <token>`. `POST /api/tok
 | `POST`   | `/api/token`                         | Body `{ "username", "password" }`. Returns `access_token`, `token_type: "bearer"`, and `expires_in` (900 seconds).                |
 | `GET`    | `/api/buildings?limit=50&cursor=`    | Active buildings only: `id`, `name`, `version`, `floor_count`, `created_at`, and `next_cursor`. The cursor is `(created_at, id)`. |
 | `GET`    | `/api/buildings/{building_id}`       | The full tree, including an archived building                                                                                     |
-| `POST`   | `/api/buildings`                     | Creates a building from `name` and `floors`. `201` with a new UUID and `version: 1`                                               |
-| `PUT`    | `/api/buildings/{building_id}`       | Replaces the tree. The UUID stays. The body includes the `version` last read. Omitted rooms and doors are removed                 |
+| `POST`   | `/api/buildings`                     | Creates a building from `name` and `floors`, in the API shape or the fixture shape. `201` with a new UUID and `version: 1`        |
+| `PUT`    | `/api/buildings/{building_id}`       | Replaces the tree, in either shape. The UUID stays. The body includes the `version` last read. Omitted rooms and doors are removed |
+| `PATCH`  | `/api/buildings/{building_id}`       | Body `{ "name", "version" }`. Renames the building and bumps `version`. The tree is not touched                                   |
 | `DELETE` | `/api/buildings/{building_id}`       | Sets `archived_at`. The row stays, so a later GET by id still finds it. Requires `version`                                        |
 | `POST`   | `/api/buildings/{building_id}/doors` | Body `{ "id", "room_ids", "version" }`. The client supplies the integer door id. `201` returns the door and the new version       |
 
-Field names follow the fixture: `floor_name`, `adjacent_rooms`, `connects_rooms`, `is_external`, `category`. The seed turns the file's id-keyed objects into lists.
+Field names follow the fixture: `floor_name`, `adjacent_rooms`, `connects_rooms`, `is_external`, `category`. Create and replace take either of two body shapes. The shape is chosen from the data: a floor whose `rooms` is an object means the fixture shape.
 
-`PUT` is the update verb because the body is the whole tree. Archive is a soft delete: the assignment asks to archive a building, and the list hides archived rows.
+| | API shape (responses use it) | Fixture shape (`building_data(1).json`) |
+| --- | --- | --- |
+| `rooms`, `doors` | lists | objects keyed by id. A key must equal the id inside |
+| Room `adjacent_rooms` | `[{ "room_id", "door_id" }]` | `[6, 7]`. The door is the internal door between the two rooms |
+| Room `doors` | not present | optional. When present it must match the floor's doors that touch the room |
+| Ids | integers | integers, or digit strings such as `"51076"` |
+
+Both shapes are turned into the same drafts and go through the same checks, so a bad request fails with `422` against the shape that was sent. The seed reads the file through the fixture model, so the seed and `POST /api/buildings` are one path. Responses always use the API shape.
+
+`PUT` is the update verb because the body is the whole tree. `PATCH` changes the name alone, so a rename does not resend the tree. Archive is a soft delete: the assignment asks to archive a building, and the list hides archived rows.
 
 The door route sits under the building because room `17` can exist in more than one building. Both rooms must be on the same floor. The new door is internal. External doors arrive through the fixture or a full-tree write. Adding a door also records the neighbor link when it is missing, and fills the door id when the neighbor link is already there with an empty value.
 
@@ -240,9 +251,9 @@ users (id)
 
 An internal door's rooms are rebuilt from the adjacency row that cites it. An external door uses `external_room_id`. Both directions and the door row commit together.
 
-Startup runs Alembic, then the building seed, then the admin user seed, then accepts requests. The building seed takes a transaction-scoped advisory lock, counts `buildings`, and inserts [`building_data(1).json`](<building_data(1).json>) only when the count is zero. The admin seed uses its own lock and inserts the user only when that username is missing. The path comes from `BUILDING_DATA_PATH`. The seed uses the same `validate` path as a client write. A named volume keeps edits across restarts. `docker compose down -v` drops the volume and the next start loads the fixture again.
+Startup runs Alembic, then the building seed, then the admin user seed, then accepts requests. The building seed takes a transaction-scoped advisory lock, counts `buildings`, and inserts [`building_data(1).json`](<building_data(1).json>) only when the count is zero. The admin seed uses its own lock and inserts the user only when that username is missing. The path comes from `BUILDING_DATA_PATH`. The seed reads the file through the same model and checks as a client write. A named volume keeps edits across restarts. `docker compose down -v` drops the volume and the next start loads the fixture again.
 
-The list query never loads rooms. Replacing a building deletes and reinserts its floors, rooms, doors, and adjacencies in one transaction. Adding a door does not rewrite the building. It inserts one door and inserts or updates the one adjacency row.
+The list query never loads rooms. Replacing a building compares the stored tree with the new one and, in one transaction, inserts, updates, and deletes only the floor, room, door, and adjacency rows that differ, in an order that keeps every foreign key valid. A rename writes the building row only. Adding a door does not rewrite the building. It inserts one door and inserts or updates the one adjacency row.
 
 ## Concurrency
 
@@ -278,7 +289,8 @@ The list cursor is `(created_at, id)`. `created_at` is set on insert and never c
 - **Derive `is_external` from `external_room_id`.** Null means the door is internal and its rooms come from the adjacency row. A room id means the door is external. Requests and responses still use `is_external`.
 - **Leave `category` as text on the room.** The fixture values are labels. A new label is another string, so it does not need an enum or a category table.
 - **Rely on the primary key to find a building.** `buildings_pkey` covers fetch by id. The list uses `ix_buildings_active_created`.
-- **Replace the whole tree on `PUT`.** A field-by-field merge of two graphs is where the links drift. The UUID and the archive flag stay.
+- **Replace the whole tree on `PUT`, but write only the difference.** The client sends the full tree, so there is no field-by-field merge where links drift. The service stores the result as a row-level diff, and a test checks that replacing a tree gives the same stored rows as creating it.
+- **Take the fixture shape as input.** The assignment says the service ingests the JSON file. A client can post the file unchanged.
 - **Archive with `archived_at`.** `DELETE` does not remove the row.
 - **Lock one building row per write.** A shared repository instance would share one session across requests and create races. The engine pool is the shared resource.
 - **Page the building list.** Thousands of buildings must not return every room. The cursor is time plus id, not the UUID alone, so a new row does not appear inside an already-returned range.
@@ -297,7 +309,7 @@ No database. Coverage lives under `tests/domain/`, `tests/seed/`, `tests/api/`, 
 | Area           | What it checks                                                                                                                                                                                                                                                                                                              |
 | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Domain         | `Room`, `Door`, `Floor`, and `Building` reject bad ids, blank names, duplicates, self neighbors, doors off a neighbor pair, and a second door on a pair. `Building.add_door` / `replace` / `archive`: version and archive checks, idempotent door retry, no change on failure, recorded changes. `floors_from_draft` accepts a valid floor and rejects one-sided links, disagreeing doors, and broken door references |
-| Fixture loader | [`building_data(1).json`](<building_data(1).json>) loads, validates, and matches the README graph facts (room 17’s doors, room 6’s null neighbors, external door `127033`)                                                                                                                                                  |
+| Fixture loader | [`building_data(1).json`](<building_data(1).json>) loads through the fixture model, validates, and matches the README graph facts (room 17’s doors, room 6’s null neighbors, external door `127033`)                                                                                                                                                  |
 | API helpers    | Cursor encode/decode; request schema trim and rejects; response sorting; exception handlers map to 404 / 409 / 422 / 503                                                                                                                                                                                                    |
 | Service        | Every use case against an in-memory unit of work: lock only on writes, save only when something changed, `404` / `409` / `422` paths, and the clock and id supplied by the service |
 | Auth           | Argon2id verify; generated password when `ADMIN_PASSWORD` is blank; JWT round trip, expiry, wrong secret, tamper, `alg: none`, and a missing `typ`                                                                                                                                                                          |
@@ -312,6 +324,9 @@ FastAPI `TestClient` against `app.main:app`, marked `integration`. A dedicated d
 | Auth      | Token `200` with `expires_in` 900; unknown user and wrong password share one `401` body; missing, invalid, and expired tokens are `401` on buildings and doors; an existing admin password is not replaced; OpenAPI marks building and door routes and leaves health and token open |
 | Buildings | Create `201` with `version: 1`; get full tree; list summaries without rooms; unknown id `404`; invalid tree `422`; replace bumps version; stale version `409`; archive hides from list but get-by-id still works; write on archived `409`; keyset paging with `limit` and `cursor`  |
 | Doors     | Add door `201` and version +1; exact retry `200` without bumping version; unknown room `404`; stale version `409`                                                                                                                                                                   |
+| Fixture shape | The fixture file posts unchanged and stores the same tree as its API-shape copy; it replaces a building; the room `doors` list is optional; mismatched keys, door lists, and neighbors, and a second door on one pair, are `422`; errors are reported against the fixture shape |
+| Rename    | `PATCH` changes the name and version and leaves the tree; stale version and archived building are `409`; blank name `422`; unknown building `404` |
+| Replace diff | Eight replacements (rename, drop and add rooms, doors, and floors, move a room between floors, swap doors, move an external door, no change) each store the same tree as a fresh create. An unchanged room and its adjacency rows are not rewritten |
 
 ## Future improvements
 

@@ -1,7 +1,9 @@
 from collections import defaultdict
+from collections.abc import Iterable
+from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, insert, select, tuple_, update
 from sqlalchemy.orm import Session
 
 from app.db.tables import AdjacencyRow, BuildingRow, DoorRow, FloorRow, RoomRow
@@ -21,14 +23,6 @@ def insert_building(session: Session, building: Building) -> None:
     session.refresh(row, attribute_names=["id", "created_at"])
     building.note_id(row.id)
     building.note_created_at(row.created_at)
-    insert_children(session, building)
-
-
-def replace_children(session: Session, building: Building) -> None:
-    session.execute(delete(AdjacencyRow).where(AdjacencyRow.building_id == building.id))
-    session.execute(delete(DoorRow).where(DoorRow.building_id == building.id))
-    session.execute(delete(RoomRow).where(RoomRow.building_id == building.id))
-    session.execute(delete(FloorRow).where(FloorRow.building_id == building.id))
     insert_children(session, building)
 
 
@@ -125,3 +119,129 @@ def load_building(session: Session, row: BuildingRow) -> Building:
             for floor_row in floors
         ],
     )
+
+
+@dataclass(frozen=True)
+class _Rows:
+    """The rows a set of floors maps to, keyed by primary key (without the building id)."""
+
+    floors: dict[str, int]
+    rooms: dict[int, tuple[str, str, str]]
+    doors: dict[int, tuple[str, int | None]]
+    adjacencies: dict[tuple[int, int], int | None]
+
+
+def _rows_of(floors: Iterable[Floor]) -> _Rows:
+    rows = _Rows(floors={}, rooms={}, doors={}, adjacencies={})
+    for floor in floors:
+        rows.floors[floor.name] = floor.level
+        for room in floor.rooms.values():
+            rows.rooms[room.id] = (floor.name, room.name, room.category)
+        for door in floor.doors.values():
+            external = next(iter(door.connects_rooms)) if door.is_external else None
+            rows.doors[door.id] = (floor.name, external)
+        for adjacency in floor.adjacencies():
+            rows.adjacencies[(adjacency.room_id, adjacency.neighbour_id)] = adjacency.door_id
+    return rows
+
+
+def apply_replacement(
+    session: Session,
+    building_id: UUID,
+    before: Iterable[Floor],
+    after: Iterable[Floor],
+) -> None:
+    """Make the stored tree equal `after`, writing only the rows that differ from `before`.
+
+    Order keeps every foreign key satisfied: parents are inserted or updated before the rows
+    that point at them, and rows that are no longer pointed at are deleted last.
+    """
+    old, new = _rows_of(before), _rows_of(after)
+    key = {"building_id": building_id}
+
+    _insert(
+        session,
+        FloorRow,
+        [key | {"floor_name": name, "level": level} for name, level in new.floors.items()
+         if name not in old.floors],
+    )
+    _update(
+        session,
+        FloorRow,
+        [key | {"floor_name": name, "level": level} for name, level in new.floors.items()
+         if name in old.floors and old.floors[name] != level],
+    )
+
+    def room_row(room_id: int) -> dict:
+        floor_name, name, category = new.rooms[room_id]
+        return key | {"id": room_id, "floor_name": floor_name, "name": name, "category": category}
+
+    _insert(session, RoomRow, [room_row(i) for i in new.rooms if i not in old.rooms])
+    _update(
+        session,
+        RoomRow,
+        [room_row(i) for i in new.rooms if i in old.rooms and old.rooms[i] != new.rooms[i]],
+    )
+
+    def door_row(door_id: int) -> dict:
+        floor_name, external_room_id = new.doors[door_id]
+        return key | {"id": door_id, "floor_name": floor_name, "external_room_id": external_room_id}
+
+    _insert(session, DoorRow, [door_row(i) for i in new.doors if i not in old.doors])
+    _update(
+        session,
+        DoorRow,
+        [door_row(i) for i in new.doors if i in old.doors and old.doors[i] != new.doors[i]],
+    )
+
+    removed_pairs = [pair for pair in old.adjacencies if pair not in new.adjacencies]
+    if removed_pairs:
+        session.execute(
+            delete(AdjacencyRow).where(
+                AdjacencyRow.building_id == building_id,
+                tuple_(AdjacencyRow.room_id, AdjacencyRow.neighbour_id).in_(removed_pairs),
+            )
+        )
+
+    def adjacency_row(pair: tuple[int, int]) -> dict:
+        return key | {"room_id": pair[0], "neighbour_id": pair[1], "door_id": new.adjacencies[pair]}
+
+    _insert(
+        session,
+        AdjacencyRow,
+        [adjacency_row(p) for p in new.adjacencies if p not in old.adjacencies],
+    )
+    _update(
+        session,
+        AdjacencyRow,
+        [
+            adjacency_row(p)
+            for p in new.adjacencies
+            if p in old.adjacencies and old.adjacencies[p] != new.adjacencies[p]
+        ],
+    )
+
+    _delete(session, DoorRow, DoorRow.id, building_id, [i for i in old.doors if i not in new.doors])
+    _delete(session, RoomRow, RoomRow.id, building_id, [i for i in old.rooms if i not in new.rooms])
+    _delete(
+        session,
+        FloorRow,
+        FloorRow.floor_name,
+        building_id,
+        [n for n in old.floors if n not in new.floors],
+    )
+
+
+def _insert(session: Session, table: type, rows: list[dict]) -> None:
+    if rows:
+        session.execute(insert(table), rows)
+
+
+def _update(session: Session, table: type, rows: list[dict]) -> None:
+    if rows:
+        session.execute(update(table), rows)
+
+
+def _delete(session: Session, table: type, column, building_id: UUID, keys: list) -> None:
+    if keys:
+        session.execute(delete(table).where(table.building_id == building_id, column.in_(keys)))

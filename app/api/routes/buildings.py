@@ -4,11 +4,11 @@ from fastapi import APIRouter, Depends, Query
 
 from app.api.cursor import decode_cursor, encode_cursor
 from app.api.deps import BuildingServiceDep, require_access_token
+from app.api.schemas.bodies import CreateBody, ReplaceBody
 from app.api.schemas.building import (
-    BuildingCreate,
     BuildingListOut,
     BuildingOut,
-    BuildingReplace,
+    BuildingPatch,
     VersionBody,
     building_out,
     summary_out,
@@ -35,9 +35,19 @@ def list_buildings(
     )
 
 
-@router.post("", response_model=BuildingOut, status_code=201)
+@router.post(
+    "",
+    response_model=BuildingOut,
+    status_code=201,
+    summary="Create a building",
+    description=(
+        "Send the API shape (rooms and doors as lists, each room listing its neighbors with "
+        "the door on the link) or the fixture shape of `building_data(1).json` (rooms and "
+        "doors as objects keyed by id). Both create the same building."
+    ),
+)
 def create_building(
-    body: BuildingCreate,
+    body: CreateBody,
     service: BuildingServiceDep,
 ) -> BuildingOut:
     return building_out(service.create_building(body.to_draft()))
@@ -51,13 +61,35 @@ def get_building(
     return building_out(service.get_building(building_id))
 
 
-@router.put("/{building_id}", response_model=BuildingOut)
+@router.put(
+    "/{building_id}",
+    response_model=BuildingOut,
+    summary="Replace a building's name and whole tree",
+    description=(
+        "Same two body shapes as create, plus the `version` last read. Only the rows that "
+        "differ from the stored tree are written. Use PATCH to change the name alone."
+    ),
+)
 def replace_building(
     building_id: UUID,
-    body: BuildingReplace,
+    body: ReplaceBody,
     service: BuildingServiceDep,
 ) -> BuildingOut:
     return building_out(service.replace_building(building_id, body.version, body.to_draft()))
+
+
+@router.patch(
+    "/{building_id}",
+    response_model=BuildingOut,
+    summary="Rename a building",
+    description="Changes the name and bumps `version`. Floors, rooms, and doors are not touched.",
+)
+def rename_building(
+    building_id: UUID,
+    body: BuildingPatch,
+    service: BuildingServiceDep,
+) -> BuildingOut:
+    return building_out(service.rename_building(building_id, body.version, body.name))
 
 
 @router.delete("/{building_id}", response_model=BuildingOut)

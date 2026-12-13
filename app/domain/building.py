@@ -10,7 +10,14 @@ from app.domain.models import Adjacency, Door
 
 @dataclass(frozen=True)
 class Replaced:
-    """The name and the whole floor tree were replaced."""
+    """The name and the whole floor tree were replaced. `previous` is the tree before."""
+
+    previous: tuple[Floor, ...]
+
+
+@dataclass(frozen=True)
+class Renamed:
+    pass
 
 
 @dataclass(frozen=True)
@@ -25,7 +32,7 @@ class DoorAdded:
     adjacency: Adjacency
 
 
-BuildingChange = Replaced | Archived | DoorAdded
+BuildingChange = Replaced | Renamed | Archived | DoorAdded
 
 
 @dataclass(frozen=True)
@@ -111,9 +118,15 @@ class Building:
         self._require_writable(expected_version)
         cleaned = _clean_name(name)
         indexed = _index(floors)
+        previous = self._floors
         self._name = cleaned
         self._floors, self._room_floor, self._door_floor = indexed
-        self._commit(Replaced())
+        self._commit(Replaced(previous=previous))
+
+    def rename(self, *, expected_version: int, name: str) -> None:
+        self._require_writable(expected_version)
+        self._name = _clean_name(name)
+        self._commit(Renamed())
 
     def archive(self, *, expected_version: int, now: datetime) -> None:
         self._require_writable(expected_version)

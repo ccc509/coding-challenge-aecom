@@ -3,9 +3,14 @@ from uuid import UUID
 from sqlalchemy import func, select, tuple_, update
 from sqlalchemy.orm import Session
 
-from app.db.mappers import insert_building, insert_door, load_building, replace_children
+from app.db.mappers import (
+    apply_replacement,
+    insert_building,
+    insert_door,
+    load_building,
+)
 from app.db.tables import AdjacencyRow, BuildingRow, FloorRow
-from app.domain.building import Archived, Building, DoorAdded, Replaced
+from app.domain.building import Archived, Building, DoorAdded, Renamed, Replaced
 from app.domain.models import Adjacency, BuildingSummary
 from app.repositories.building_repository import Cursor, Page
 
@@ -68,13 +73,13 @@ class SqlAlchemyBuildingRepository:
     def save(self, building: Building) -> None:
         for change in building.pull_changes():
             match change:
-                case Replaced():
-                    replace_children(self._session, building)
+                case Replaced(previous=previous):
+                    apply_replacement(self._session, building.id, previous, building.floors)
                 case DoorAdded(floor_name=floor_name, door=door, adjacency=adjacency):
                     insert_door(self._session, building.id, floor_name, door)
                     self._upsert_adjacency(building.id, adjacency)
-                case Archived():
-                    pass
+                case Renamed() | Archived():
+                    pass  # written with the row update below
         self._session.execute(
             update(BuildingRow)
             .where(BuildingRow.id == building.id)

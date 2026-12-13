@@ -7,6 +7,7 @@ from app.domain.errors import Conflict, InvalidBuilding, NotFound
 from app.services.building_service import BuildingService
 from tests.factories import (
     DOOR_INTERNAL,
+    FLOOR_NAME,
     ROOM_A,
     ROOM_B,
     ROOM_C,
@@ -122,6 +123,21 @@ class TestReplaceAndArchive:
         created = service.create_building(two_room_draft())
         with pytest.raises(Conflict, match="stale version"):
             service.replace_building(created.id, 5, two_room_draft())
+
+    def test_rename_changes_the_name_only(self, service, uow):
+        created = service.create_building(two_room_draft())
+        renamed = service.rename_building(created.id, 1, " Tower ")
+        assert (renamed.name, renamed.version) == ("Tower", 2)
+        stored = uow.repository.stored[created.id]
+        assert [floor.name for floor in stored.floors] == [FLOOR_NAME]
+        assert uow.repository.locked == [created.id]
+
+    def test_rename_with_stale_version_or_missing_building(self, service):
+        created = service.create_building(two_room_draft())
+        with pytest.raises(Conflict, match="stale version"):
+            service.rename_building(created.id, 9, "X")
+        with pytest.raises(NotFound):
+            service.rename_building(uuid4(), 1, "X")
 
     def test_archive_stamps_the_clock_time_and_hides_from_the_list(self, service):
         created = service.create_building(two_room_draft())

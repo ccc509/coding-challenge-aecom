@@ -15,7 +15,7 @@ from app.domain.floor import Floor
 from app.domain.models import BuildingSummary, Door
 
 
-def _required_text(value: str) -> str:
+def required_text(value: str) -> str:
     stripped = value.strip()
     if not stripped:
         raise ValueError("must not be blank")
@@ -43,7 +43,7 @@ class RoomIn(BaseModel):
     @field_validator("name", "category")
     @classmethod
     def text_required(cls, value: str) -> str:
-        return _required_text(value)
+        return required_text(value)
 
 
 class DoorIn(BaseModel):
@@ -61,7 +61,7 @@ class FloorIn(BaseModel):
     @field_validator("floor_name")
     @classmethod
     def floor_name_required(cls, value: str) -> str:
-        return _required_text(value)
+        return required_text(value)
 
 
 class BuildingCreate(BaseModel):
@@ -71,7 +71,7 @@ class BuildingCreate(BaseModel):
     @field_validator("name")
     @classmethod
     def name_required(cls, value: str) -> str:
-        return _required_text(value)
+        return required_text(value)
 
     def to_draft(self) -> BuildingDraft:
         return BuildingDraft(
@@ -112,6 +112,15 @@ class BuildingReplace(BuildingCreate):
 
 class VersionBody(BaseModel):
     version: int = Field(ge=1)
+
+
+class BuildingPatch(VersionBody):
+    name: str
+
+    @field_validator("name")
+    @classmethod
+    def name_required(cls, value: str) -> str:
+        return required_text(value)
 
 
 class DoorCreate(BaseModel):

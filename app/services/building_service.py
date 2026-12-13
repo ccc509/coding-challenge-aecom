@@ -68,6 +68,13 @@ class BuildingService:
             uow.buildings.save(building)
         return building
 
+    def rename_building(self, building_id: UUID, version: int, name: str) -> Building:
+        with self._unit_of_work() as uow:
+            building = self._load_for_update(uow, building_id)
+            building.rename(expected_version=version, name=name)
+            uow.buildings.save(building)
+        return building
+
     def archive_building(self, building_id: UUID, version: int) -> Building:
         with self._unit_of_work() as uow:
             building = self._load_for_update(uow, building_id)
