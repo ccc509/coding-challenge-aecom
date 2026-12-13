@@ -41,7 +41,7 @@ markers = [
 line-length = 100
 target-version = "py312"
 src = ["app", "tests"]
-extend-exclude = ["build", "alembic/versions"]
+extend-exclude = ["build", "alembic/versions", "*.md"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
