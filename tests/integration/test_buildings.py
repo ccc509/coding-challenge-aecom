@@ -161,18 +161,14 @@ def test_patch_renames_without_touching_the_tree(client):
 
 def test_patch_stale_version_returns_409(client):
     created = client.post("/api/buildings", json=two_room_payload()).json()
-    response = client.patch(
-        f"/api/buildings/{created['id']}", json={"name": "New", "version": 7}
-    )
+    response = client.patch(f"/api/buildings/{created['id']}", json={"name": "New", "version": 7})
     assert response.status_code == 409
 
 
 def test_patch_archived_returns_409(client):
     created = client.post("/api/buildings", json=two_room_payload()).json()
     client.request("DELETE", f"/api/buildings/{created['id']}", json={"version": 1})
-    response = client.patch(
-        f"/api/buildings/{created['id']}", json={"name": "New", "version": 2}
-    )
+    response = client.patch(f"/api/buildings/{created['id']}", json={"name": "New", "version": 2})
     assert response.status_code == 409
 
 

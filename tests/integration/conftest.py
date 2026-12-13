@@ -44,9 +44,18 @@ def pytest_collection_modifyitems(config, items) -> None:
             connection.execute(text("SELECT 1"))
         probe.dispose()
     except OperationalError as exc:
+        if os.environ.get("CI"):
+            raise RuntimeError("Postgres is required for API tests in CI") from exc
         skip = pytest.mark.skip(reason=f"Postgres unavailable for API tests: {exc}")
         for item in selected:
             item.add_marker(skip)
+
+
+def migrate_test_database() -> None:
+    """Bring `buildings_test` to the current schema. The API no longer does this at start."""
+    from app.db.migrate import upgrade_database
+
+    upgrade_database()
 
 
 def set_admin_password(password: str) -> None:
@@ -76,6 +85,7 @@ def set_admin_password(password: str) -> None:
 @pytest.fixture(scope="session")
 def client():
     _ensure_test_database()
+    migrate_test_database()
 
     from fastapi.testclient import TestClient
 

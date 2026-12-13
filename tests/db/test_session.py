@@ -28,40 +28,37 @@ def _operational(sqlstate: str) -> OperationalError:
 
 class TestIntegrityErrors:
     def test_a_unique_violation_is_a_conflict(self):
-        with pytest.raises(Conflict, match="already exists"):
-            with session_scope():
-                raise _integrity("23505")
+        with pytest.raises(Conflict, match="already exists"), session_scope():
+            raise _integrity("23505")
 
     @pytest.mark.parametrize("sqlstate", ["23503", "23514", "23502"])
     def test_any_other_violation_is_a_server_error_and_is_logged(self, sqlstate, caplog):
-        with caplog.at_level(logging.ERROR, logger=session_module.logger.name):
-            with pytest.raises(IntegrityError):
-                with session_scope():
-                    raise _integrity(sqlstate)
+        with (
+            caplog.at_level(logging.ERROR, logger=session_module.logger.name),
+            pytest.raises(IntegrityError),
+            session_scope(),
+        ):
+            raise _integrity(sqlstate)
         assert "unexpected integrity error" in caplog.text
 
 
 class TestBusyDatabase:
     @pytest.mark.parametrize("sqlstate", ["55P03", "57014"])
     def test_lock_and_statement_timeouts_are_busy(self, sqlstate):
-        with pytest.raises(DatabaseBusy):
-            with session_scope():
-                raise _operational(sqlstate)
+        with pytest.raises(DatabaseBusy), session_scope():
+            raise _operational(sqlstate)
 
     def test_other_operational_errors_are_not_hidden(self):
-        with pytest.raises(OperationalError):
-            with session_scope():
-                raise _operational("08006")
+        with pytest.raises(OperationalError), session_scope():
+            raise _operational("08006")
 
     def test_an_exhausted_pool_is_busy(self, monkeypatch):
         small = create_engine(
             "sqlite://", poolclass=QueuePool, pool_size=1, max_overflow=0, pool_timeout=0.05
         )
         monkeypatch.setattr(session_module, "engine", small)
-        with small.connect():
-            with pytest.raises(DatabaseBusy):
-                with session_scope() as session:
-                    session.execute(text("SELECT 1"))
+        with small.connect(), pytest.raises(DatabaseBusy), session_scope() as session:
+            session.execute(text("SELECT 1"))
 
 
 class TestSettings:

@@ -35,9 +35,7 @@ class Room:
         if len(name) > MAX_NAME_LENGTH:
             raise InvalidBuilding(f"room name must be at most {MAX_NAME_LENGTH} characters")
         if len(category) > MAX_CATEGORY_LENGTH:
-            raise InvalidBuilding(
-                f"room category must be at most {MAX_CATEGORY_LENGTH} characters"
-            )
+            raise InvalidBuilding(f"room category must be at most {MAX_CATEGORY_LENGTH} characters")
         object.__setattr__(self, "name", name)
         object.__setattr__(self, "category", category)
 

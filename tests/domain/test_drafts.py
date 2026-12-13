@@ -167,18 +167,14 @@ class TestDraftRejects:
 
     def test_non_positive_door_id_on_door(self):
         draft = two_room_draft(
-            doors=(
-                DoorDraft(id=0, is_external=False, connects_rooms=(ROOM_A, ROOM_B)),
-            )
+            doors=(DoorDraft(id=0, is_external=False, connects_rooms=(ROOM_A, ROOM_B)),)
         )
         with pytest.raises(InvalidBuilding, match="door id must be positive"):
             _from_draft(draft)
 
     def test_door_repeats_room(self):
         draft = two_room_draft(
-            doors=(
-                DoorDraft(id=DOOR_INTERNAL, is_external=False, connects_rooms=(ROOM_A, ROOM_A)),
-            )
+            doors=(DoorDraft(id=DOOR_INTERNAL, is_external=False, connects_rooms=(ROOM_A, ROOM_A)),)
         )
         with pytest.raises(InvalidBuilding, match="repeats a room"):
             _from_draft(draft)
@@ -197,19 +193,24 @@ class TestDraftRejects:
             ),
             doors=(),
         )
-        draft = two_room_draft(floors=(floor, FloorDraft(
-            floor_name=FLOOR_NAME,
-            level=1,
-            rooms=(
-                RoomDraft(
-                    id=ROOM_B,
-                    name="Room B",
-                    category="HALLWAY",
-                    adjacent_rooms=(),
+        draft = two_room_draft(
+            floors=(
+                floor,
+                FloorDraft(
+                    floor_name=FLOOR_NAME,
+                    level=1,
+                    rooms=(
+                        RoomDraft(
+                            id=ROOM_B,
+                            name="Room B",
+                            category="HALLWAY",
+                            adjacent_rooms=(),
+                        ),
+                    ),
+                    doors=(),
                 ),
-            ),
-            doors=(),
-        )))
+            )
+        )
         with pytest.raises(InvalidBuilding, match="is duplicated"):
             _from_draft(draft)
 
@@ -325,9 +326,7 @@ class TestDraftRejects:
 
     def test_cited_door_is_external(self):
         draft = two_room_draft(
-            doors=(
-                DoorDraft(id=DOOR_INTERNAL, is_external=True, connects_rooms=(ROOM_A,)),
-            )
+            doors=(DoorDraft(id=DOOR_INTERNAL, is_external=True, connects_rooms=(ROOM_A,)),)
         )
         with pytest.raises(InvalidBuilding, match="does not connect rooms"):
             _from_draft(draft)
@@ -363,9 +362,7 @@ class TestDraftRejects:
     def test_external_door_used_as_neighbor_door(self):
         draft = two_room_draft(
             neighbor_door_id=DOOR_EXTERNAL,
-            doors=(
-                DoorDraft(id=DOOR_EXTERNAL, is_external=True, connects_rooms=(ROOM_A,)),
-            ),
+            doors=(DoorDraft(id=DOOR_EXTERNAL, is_external=True, connects_rooms=(ROOM_A,)),),
         )
         with pytest.raises(InvalidBuilding, match="does not connect rooms"):
             _from_draft(draft)

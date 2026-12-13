@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint and types
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: pip install --require-hashes -r requirements-dev.txt
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: mypy
+
+  lockfiles:
+    name: Lock files match pyproject.toml
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Recompile
+        run: |
+          uv pip compile pyproject.toml --universal --python-version 3.12 --generate-hashes -o requirements.txt -q
+          uv pip compile pyproject.toml --extra dev --universal --python-version 3.12 --generate-hashes -o requirements-dev.txt -q
+      - name: Fail if a lock file changed
+        run: git diff --exit-code -- requirements.txt requirements-dev.txt
+
+  test:
+    name: Tests and coverage
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: buildings
+          POSTGRES_PASSWORD: buildings
+          POSTGRES_DB: buildings
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U buildings -d buildings"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: pip install --require-hashes -r requirements-dev.txt
+      # Unit and integration tests together. `fail_under` in pyproject.toml fails the job
+      # when coverage drops. A skipped integration suite would lower it, and so would fail.
+      - name: Run tests
+        run: pytest --cov --cov-report=term-missing --cov-report=xml --cov-report=html -ra
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage
+          path: |
+            coverage.xml
+            htmlcov/
+
+  docker:
+    name: Image and end-to-end smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create .env
+        run: |
+          printf 'ADMIN_USERNAME=admin\nJWT_SECRET=%s\n' "$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" > .env
+      - name: Build and start
+        run: docker compose up -d --build
+      - name: Smoke test
+        run: scripts/smoke.sh
+      - name: The container runs as a non-root user
+        run: test "$(docker compose exec -T api id -u)" != "0"
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs
+      - name: Stop
+        if: always()
+        run: docker compose down -v

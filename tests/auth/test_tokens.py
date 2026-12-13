@@ -1,6 +1,6 @@
 import base64
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import jwt
 import pytest
@@ -23,7 +23,7 @@ def test_round_trip():
 
 
 def test_expired_token_is_rejected():
-    issued = datetime(2020, 1, 1, tzinfo=timezone.utc)
+    issued = datetime(2020, 1, 1, tzinfo=UTC)
     token = create_access_token("admin", secret=SECRET, ttl_seconds=60, now=issued)
     with pytest.raises(InvalidToken):
         decode_access_token(token, secret=SECRET)
@@ -48,7 +48,7 @@ def _segment(data: dict) -> str:
 
 
 def test_unsigned_token_is_rejected():
-    issued = int(datetime.now(timezone.utc).timestamp())
+    issued = int(datetime.now(UTC).timestamp())
     token = ".".join(
         (
             _segment({"alg": "none", "typ": "JWT"}),
@@ -70,7 +70,7 @@ def test_unsigned_token_is_rejected():
 
 
 def test_token_without_access_type_is_rejected():
-    issued = datetime.now(timezone.utc)
+    issued = datetime.now(UTC)
     payload = {
         "sub": "admin",
         "iss": ISSUER,

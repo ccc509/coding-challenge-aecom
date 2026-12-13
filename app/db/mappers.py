@@ -162,14 +162,20 @@ def apply_replacement(
     _insert(
         session,
         FloorRow,
-        [key | {"floor_name": name, "level": level} for name, level in new.floors.items()
-         if name not in old.floors],
+        [
+            key | {"floor_name": name, "level": level}
+            for name, level in new.floors.items()
+            if name not in old.floors
+        ],
     )
     _update(
         session,
         FloorRow,
-        [key | {"floor_name": name, "level": level} for name, level in new.floors.items()
-         if name in old.floors and old.floors[name] != level],
+        [
+            key | {"floor_name": name, "level": level}
+            for name, level in new.floors.items()
+            if name in old.floors and old.floors[name] != level
+        ],
     )
 
     def room_row(room_id: int) -> dict:
@@ -242,6 +248,12 @@ def _update(session: Session, table: type, rows: list[dict]) -> None:
         session.execute(update(table), rows)
 
 
-def _delete(session: Session, table: type, column, building_id: UUID, keys: list) -> None:
+def _delete(
+    session: Session,
+    table: type[FloorRow] | type[RoomRow] | type[DoorRow],
+    column,
+    building_id: UUID,
+    keys: list,
+) -> None:
     if keys:
         session.execute(delete(table).where(table.building_id == building_id, column.in_(keys)))

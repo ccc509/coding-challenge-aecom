@@ -1,3 +1,13 @@
+x-app: &app
+  build: .
+  image: building-management-api:local
+
+x-app-env: &app-env
+  DATABASE_URL: postgresql+psycopg://buildings:buildings@db:5432/buildings
+  ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+  ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+  JWT_SECRET: ${JWT_SECRET:-}
+
 services:
   db:
     image: postgres:16
@@ -15,26 +25,42 @@ services:
       timeout: 5s
       retries: 20
 
+  # One-time setup, then exits: wait for Postgres, apply migrations, load the fixture if
+  # `buildings` is empty, create the admin user. Every step can be repeated safely.
+  # Read the generated admin password here: docker compose logs init
+  init:
+    <<: *app
+    command: ["python", "-m", "app.cli", "init"]
+    environment:
+      <<: *app-env
+    healthcheck:
+      disable: true
+    depends_on:
+      db:
+        condition: service_healthy
+
   api:
-    build: .
+    <<: *app
     ports:
       - "8000:8000"
     environment:
-      DATABASE_URL: postgresql+psycopg://buildings:buildings@db:5432/buildings
-      BUILDING_DATA_PATH: /app/building_data(1).json
-      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
-      JWT_SECRET: ${JWT_SECRET:-}
-      ACCESS_TOKEN_TTL_SECONDS: ${ACCESS_TOKEN_TTL_SECONDS:-900}
+      <<: *app-env
       LOCK_TIMEOUT: ${LOCK_TIMEOUT:-2s}
       STATEMENT_TIMEOUT: ${STATEMENT_TIMEOUT:-10s}
       DB_POOL_SIZE: ${DB_POOL_SIZE:-5}
       DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-10}
       DB_POOL_TIMEOUT: ${DB_POOL_TIMEOUT:-5}
       MAX_BODY_BYTES: ${MAX_BODY_BYTES:-10000000}
+      # uvicorn worker processes. Each has its own pool of DB_POOL_SIZE + DB_MAX_OVERFLOW.
+      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-1}
+      ACCESS_TOKEN_TTL_SECONDS: ${ACCESS_TOKEN_TTL_SECONDS:-900}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
     depends_on:
-      db:
-        condition: service_healthy
+      init:
+        condition: service_completed_successfully
 
 volumes:
   pgdata:

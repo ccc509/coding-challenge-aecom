@@ -11,7 +11,10 @@ _DURATION = re.compile(r"^[0-9]+(ms|s|min)?$")
 
 class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://buildings:buildings@localhost:5432/buildings"
+    # Both paths are used as given: absolute, or relative to the working directory the
+    # process starts in. The image sets them to absolute paths under /app.
     building_data_path: str = "building_data(1).json"
+    alembic_config: str = "alembic.ini"
     lock_timeout: str = "2s"
     statement_timeout: str = "10s"
     # At most `db_pool_size + db_max_overflow` requests use the database at once. Others

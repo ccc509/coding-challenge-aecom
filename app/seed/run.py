@@ -16,16 +16,8 @@ logger = logging.getLogger(__name__)
 SEED_LOCK_KEY = 8_342_759_100_1
 
 
-def fixture_path() -> Path:
-    configured = Path(get_settings().building_data_path)
-    if configured.is_absolute():
-        return configured
-    project_root = Path(__file__).resolve().parents[2]
-    return project_root / configured
-
-
 def seed_if_empty() -> None:
-    path = fixture_path()
+    path = Path(get_settings().building_data_path)
     draft = load_draft(path)
     building = Building.create(
         name=draft.name,

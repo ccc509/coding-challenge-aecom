@@ -1,5 +1,4 @@
 import time
-from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
@@ -25,10 +24,7 @@ def wait_for_database(attempts: int = 30) -> None:
 
 
 def upgrade_database() -> None:
-    root = Path(__file__).resolve().parents[2]
-    config = Config(str(root / "alembic.ini"))
-    config.set_main_option("script_location", str(root / "alembic"))
-    config.set_main_option(
-        "sqlalchemy.url", get_settings().database_url.replace("%", "%%")
-    )
+    settings = get_settings()
+    config = Config(settings.alembic_config)
+    config.set_main_option("sqlalchemy.url", settings.database_url.replace("%", "%%"))
     command.upgrade(config, "head")

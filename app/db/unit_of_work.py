@@ -2,6 +2,7 @@ from types import TracebackType
 from typing import Self
 
 from app.db.session import session_scope
+from app.repositories.building_repository import BuildingRepository
 from app.repositories.sqlalchemy_building_repository import SqlAlchemyBuildingRepository
 
 
@@ -13,7 +14,7 @@ class SqlAlchemyUnitOfWork:
     the repository.
     """
 
-    buildings: SqlAlchemyBuildingRepository
+    buildings: BuildingRepository
 
     def __init__(self, *, read_only: bool = False) -> None:
         self._scope = session_scope(read_only=read_only)

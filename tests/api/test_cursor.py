@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -8,7 +8,7 @@ from app.domain.errors import InvalidBuilding
 
 
 def test_encode_decode_round_trip():
-    created_at = datetime(2024, 6, 1, 12, 30, 0, tzinfo=timezone.utc)
+    created_at = datetime(2024, 6, 1, 12, 30, 0, tzinfo=UTC)
     building_id = uuid4()
     token = encode_cursor(created_at, building_id)
     assert decode_cursor(token) == (created_at, building_id)

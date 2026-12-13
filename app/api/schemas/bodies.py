@@ -5,7 +5,7 @@ and doors as objects keyed by id). The shape is picked from the data before vali
 bad request is reported against one shape only.
 """
 
-from typing import Annotated, Any, Union
+from typing import Annotated, Any
 
 from pydantic import Discriminator, Tag
 
@@ -28,13 +28,11 @@ def _shape(value: Any) -> str:
 
 
 CreateBody = Annotated[
-    Annotated[BuildingCreate, Tag(CANONICAL)]
-    | Annotated[FixtureBuildingIn, Tag(FIXTURE)],
+    Annotated[BuildingCreate, Tag(CANONICAL)] | Annotated[FixtureBuildingIn, Tag(FIXTURE)],
     Discriminator(_shape),
 ]
 
 ReplaceBody = Annotated[
-    Annotated[BuildingReplace, Tag(CANONICAL)]
-    | Annotated[FixtureBuildingReplace, Tag(FIXTURE)],
+    Annotated[BuildingReplace, Tag(CANONICAL)] | Annotated[FixtureBuildingReplace, Tag(FIXTURE)],
     Discriminator(_shape),
 ]

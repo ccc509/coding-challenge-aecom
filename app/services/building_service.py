@@ -58,9 +58,7 @@ class BuildingService:
             uow.buildings.add(building)
         return building
 
-    def replace_building(
-        self, building_id: UUID, version: int, draft: BuildingDraft
-    ) -> Building:
+    def replace_building(self, building_id: UUID, version: int, draft: BuildingDraft) -> Building:
         floors = floors_from_draft(draft)
         with self._unit_of_work() as uow:
             building = self._load_for_update(uow, building_id)

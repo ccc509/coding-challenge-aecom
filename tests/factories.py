@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from app.domain.building import Building
@@ -122,5 +122,5 @@ def building_from(
         name=draft.name,
         floors=floors_from_draft(draft),
         version=version,
-        created_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
     )

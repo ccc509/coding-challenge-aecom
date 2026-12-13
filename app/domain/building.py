@@ -69,9 +69,7 @@ class Building:
         self._changes: list[BuildingChange] = []
 
     @classmethod
-    def create(
-        cls, *, name: str, floors: Iterable[Floor], id: UUID | None = None
-    ) -> "Building":
+    def create(cls, *, name: str, floors: Iterable[Floor], id: UUID | None = None) -> "Building":
         return cls(id=id, name=name, floors=floors, version=1)
 
     @property

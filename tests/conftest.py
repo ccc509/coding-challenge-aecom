@@ -7,7 +7,9 @@ environment for the integration tests that run later.
 
 import os
 
-os.environ["DATABASE_URL"] = "postgresql+psycopg://buildings:buildings@localhost:5432/buildings_test"
+os.environ["DATABASE_URL"] = (
+    "postgresql+psycopg://buildings:buildings@localhost:5432/buildings_test"
+)
 os.environ["ADMIN_USERNAME"] = "admin"
 os.environ["ADMIN_PASSWORD"] = "test-admin-password"
 os.environ["JWT_SECRET"] = "test-jwt-secret-at-least-32-bytes-long"

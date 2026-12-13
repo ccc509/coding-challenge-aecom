@@ -7,10 +7,21 @@ from app.domain.models import Adjacency, Door, Neighbor, Room
 A, B, C = Room(1, "A", "OFFICE"), Room(2, "B", "HALLWAY"), Room(3, "C", "KITCHEN")
 
 
-def _floor(**overrides) -> Floor:
-    arguments = {"name": "L1", "level": 0, "rooms": [A, B, C]}
-    arguments.update(overrides)
-    return Floor(**arguments)
+def _floor(
+    *,
+    name: str = "L1",
+    level: int = 0,
+    rooms: list[Room] | None = None,
+    neighbors: list[tuple[int, int]] | None = None,
+    doors: list[Door] | None = None,
+) -> Floor:
+    return Floor(
+        name=name,
+        level=level,
+        rooms=[A, B, C] if rooms is None else rooms,
+        neighbors=[] if neighbors is None else neighbors,
+        doors=[] if doors is None else doors,
+    )
 
 
 class TestValueObjects:
@@ -83,7 +94,7 @@ class TestFloorInvariants:
     def test_rooms_and_doors_are_read_only_views(self):
         floor = _floor()
         with pytest.raises(TypeError):
-            floor.rooms[9] = A  # type: ignore[index]
+            floor.rooms[9] = A
 
 
 class TestAddInternalDoor:

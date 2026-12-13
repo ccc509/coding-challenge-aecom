@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -86,7 +86,7 @@ def test_building_out_sorts_nested_collections():
         name="HQ",
         version=1,
         archived_at=None,
-        created_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
         floors=[
             Floor(
                 name="B",

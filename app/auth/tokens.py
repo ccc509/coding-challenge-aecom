@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import jwt
 from jwt.exceptions import PyJWTError
@@ -33,7 +33,7 @@ def create_access_token(
 ) -> str:
     require_jwt_secret(secret)
     require_access_token_ttl(ttl_seconds)
-    issued = now or datetime.now(timezone.utc)
+    issued = now or datetime.now(UTC)
     payload = {
         "sub": subject,
         "iss": ISSUER,

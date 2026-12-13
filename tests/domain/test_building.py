@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -8,7 +8,7 @@ from app.domain.errors import Conflict, InvalidBuilding, NotFound
 from app.domain.floor import Floor
 from app.domain.models import Adjacency, Door, Neighbor, Room
 
-NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
+NOW = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 def _floor(name="L1", level=0, rooms=(1, 2, 3), **kwargs) -> Floor:

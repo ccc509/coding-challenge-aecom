@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -61,7 +61,7 @@ def test_invalid_and_expired_tokens_are_rejected(client):
         TEST_ADMIN_USERNAME,
         secret=TEST_JWT_SECRET,
         ttl_seconds=60,
-        now=datetime(2020, 1, 1, tzinfo=timezone.utc),
+        now=datetime(2020, 1, 1, tzinfo=UTC),
     )
     for header in ("Bearer not-a-token", f"Bearer {expired}"):
         response = client.get("/api/buildings", headers={"Authorization": header})

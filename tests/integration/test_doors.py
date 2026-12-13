@@ -69,9 +69,7 @@ def _neighbors(building: dict, room_id: int) -> list[tuple[int, int | None]]:
 
 
 def test_add_door_persists_both_sides_of_new_and_existing_neighbor_pairs(client):
-    created = client.post(
-        "/api/buildings", json=two_room_payload(with_open_neighbor=True)
-    ).json()
+    created = client.post("/api/buildings", json=two_room_payload(with_open_neighbor=True)).json()
     url = f"/api/buildings/{created['id']}/doors"
 
     # A-C are neighbors without a door; B-C are not neighbors yet.

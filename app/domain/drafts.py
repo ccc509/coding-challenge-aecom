@@ -106,17 +106,14 @@ def _neighbor_pairs(rooms: tuple[RoomDraft, ...]) -> dict[frozenset[int], int | 
                 raise InvalidBuilding(f"room {room.id} cannot be adjacent to itself")
             if link.room_id not in room_ids:
                 raise InvalidBuilding(
-                    f"room {room.id} is adjacent to room {link.room_id}, "
-                    "which is not on this floor"
+                    f"room {room.id} is adjacent to room {link.room_id}, which is not on this floor"
                 )
             claims[(room.id, link.room_id)] = link.door_id
 
     pairs: dict[frozenset[int], int | None] = {}
     for (room_id, other_id), door_id in claims.items():
         if claims.get((other_id, room_id), _MISSING) != door_id:
-            raise InvalidBuilding(
-                f"rooms {room_id} and {other_id} do not agree on their door"
-            )
+            raise InvalidBuilding(f"rooms {room_id} and {other_id} do not agree on their door")
         pairs[frozenset((room_id, other_id))] = door_id
     return pairs
 
@@ -135,9 +132,7 @@ def _check_doors_against_pairs(
             raise InvalidBuilding(f"door {door_id} does not connect rooms {low} and {high}")
     for door in doors.values():
         if not door.is_external and pairs.get(door.connects_rooms) != door.id:
-            raise InvalidBuilding(
-                f"internal door {door.id} must be the door between its two rooms"
-            )
+            raise InvalidBuilding(f"internal door {door.id} must be the door between its two rooms")
 
 
 _MISSING = object()

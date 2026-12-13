@@ -1,7 +1,9 @@
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Body, Depends, Query
 
+from app.api import openapi
 from app.api.cursor import decode_cursor, encode_cursor
 from app.api.deps import BuildingServiceDep, require_access_token
 from app.api.schemas.bodies import CreateBody, ReplaceBody
@@ -21,7 +23,17 @@ router = APIRouter(
 )
 
 
-@router.get("", response_model=BuildingListOut)
+@router.get(
+    "",
+    response_model=BuildingListOut,
+    summary="List active buildings",
+    description=(
+        "Newest last, without floors or rooms. Archived buildings are left out. Pass the "
+        "previous page's `next_cursor` as `cursor` to continue; `next_cursor` is `null` on "
+        "the last page."
+    ),
+    responses=openapi.LIST,
+)
 def list_buildings(
     service: BuildingServiceDep,
     limit: int = Query(default=50, ge=1, le=100),
@@ -40,6 +52,7 @@ def list_buildings(
     response_model=BuildingOut,
     status_code=201,
     summary="Create a building",
+    responses=openapi.WRITE_NEW,
     description=(
         "Send the API shape (rooms and doors as lists, each room listing its neighbors with "
         "the door on the link) or the fixture shape of `building_data(1).json` (rooms and "
@@ -47,13 +60,19 @@ def list_buildings(
     ),
 )
 def create_building(
-    body: CreateBody,
+    body: Annotated[CreateBody, Body(openapi_examples=openapi.CREATE_EXAMPLES)],
     service: BuildingServiceDep,
 ) -> BuildingOut:
     return building_out(service.create_building(body.to_draft()))
 
 
-@router.get("/{building_id}", response_model=BuildingOut)
+@router.get(
+    "/{building_id}",
+    response_model=BuildingOut,
+    summary="Get a building",
+    description="The whole tree. An archived building is still returned, with `archived_at` set.",
+    responses=openapi.READ,
+)
 def get_building(
     building_id: UUID,
     service: BuildingServiceDep,
@@ -65,6 +84,7 @@ def get_building(
     "/{building_id}",
     response_model=BuildingOut,
     summary="Replace a building's name and whole tree",
+    responses=openapi.WRITE_EXISTING,
     description=(
         "Same two body shapes as create, plus the `version` last read. Only the rows that "
         "differ from the stored tree are written. Use PATCH to change the name alone."
@@ -72,7 +92,7 @@ def get_building(
 )
 def replace_building(
     building_id: UUID,
-    body: ReplaceBody,
+    body: Annotated[ReplaceBody, Body(openapi_examples=openapi.REPLACE_EXAMPLES)],
     service: BuildingServiceDep,
 ) -> BuildingOut:
     return building_out(service.replace_building(building_id, body.version, body.to_draft()))
@@ -83,6 +103,7 @@ def replace_building(
     response_model=BuildingOut,
     summary="Rename a building",
     description="Changes the name and bumps `version`. Floors, rooms, and doors are not touched.",
+    responses=openapi.WRITE_EXISTING,
 )
 def rename_building(
     building_id: UUID,
@@ -92,7 +113,16 @@ def rename_building(
     return building_out(service.rename_building(building_id, body.version, body.name))
 
 
-@router.delete("/{building_id}", response_model=BuildingOut)
+@router.delete(
+    "/{building_id}",
+    response_model=BuildingOut,
+    summary="Archive a building",
+    description=(
+        "Sets `archived_at` and bumps `version`. The building leaves the list and cannot be "
+        "written to again, but `GET` by id still returns it. Send the `version` last read."
+    ),
+    responses=openapi.WRITE_EXISTING,
+)
 def archive_building(
     building_id: UUID,
     body: VersionBody,

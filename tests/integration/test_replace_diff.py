@@ -43,10 +43,14 @@ def _l1(**changes):
 
 
 def _l2(rooms=None, doors=None, level=1, name="L2"):
-    rooms = rooms if rooms is not None else {
-        4: ("Annex", "OFFICE", [5]),
-        5: ("Store", "STORAGE", [4]),
-    }
+    rooms = (
+        rooms
+        if rooms is not None
+        else {
+            4: ("Annex", "OFFICE", [5]),
+            5: ("Store", "STORAGE", [4]),
+        }
+    )
     doors = doors if doors is not None else {12: (False, [4, 5])}
     return _floor(name, level, rooms, doors)
 

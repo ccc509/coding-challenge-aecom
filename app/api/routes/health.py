@@ -8,7 +8,20 @@ from app.db.session import engine
 router = APIRouter()
 
 
-@router.get("/health", response_model=None)
+@router.get(
+    "/health",
+    response_model=None,
+    tags=["health"],
+    summary="Service health",
+    description="Runs `SELECT 1`. No token needed.",
+    responses={
+        200: {"content": {"application/json": {"example": {"status": "ok"}}}},
+        503: {
+            "description": "The database does not answer.",
+            "content": {"application/json": {"example": {"status": "unavailable"}}},
+        },
+    },
+)
 def health() -> JSONResponse | dict[str, str]:
     try:
         with engine.connect() as connection:

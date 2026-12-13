@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
@@ -15,7 +15,7 @@ from tests.factories import (
 )
 from tests.fakes import InMemoryUnitOfWorkFactory
 
-NOW = datetime(2026, 5, 1, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 5, 1, 12, 0, tzinfo=UTC)
 FIXED_ID = UUID("00000000-0000-0000-0000-000000000001")
 NEW_DOOR = 99
 
