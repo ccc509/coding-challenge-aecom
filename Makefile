@@ -58,4 +58,4 @@ smoke:
 
 # Needs the stack running and ADMIN_PASSWORD set to the admin password.
 loadtest:
-	python scripts/loadtest.py --workers 20 --duration 30
+	python scripts/loadtest.py --workers 20 --processes 4 --duration 30

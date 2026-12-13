@@ -5,7 +5,7 @@ from fastapi import FastAPI
 
 from app.api import openapi
 from app.api.errors import register_exception_handlers
-from app.api.middleware import BodySizeLimitMiddleware
+from app.api.middleware import BodySizeLimitMiddleware, InFlightLimitMiddleware
 from app.api.routes.buildings import router as buildings_router
 from app.api.routes.doors import router as doors_router
 from app.api.routes.health import router as health_router
@@ -34,6 +34,8 @@ app = FastAPI(
 )
 register_exception_handlers(app)
 app.add_middleware(BodySizeLimitMiddleware, max_bytes=get_settings().max_body_bytes)
+# Added last, so it runs first: an overloaded service refuses before reading any body.
+app.add_middleware(InFlightLimitMiddleware, max_in_flight=get_settings().max_in_flight_requests)
 app.include_router(health_router)
 app.include_router(token_router, prefix="/api")
 app.include_router(buildings_router, prefix="/api")

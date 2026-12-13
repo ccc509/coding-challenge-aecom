@@ -17,7 +17,6 @@ build
 dist
 tests
 scripts
-docs
 Makefile
 Dockerfile
 docker-compose.yml

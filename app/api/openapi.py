@@ -63,8 +63,9 @@ UNPROCESSABLE: dict[int | str, dict[str, Any]] = {
 TOO_LARGE = _error(413, "The request body is larger than the server accepts (10 MB by default).")
 BUSY = _error(
     503,
-    "The database is busy: the building lock, a statement, or the connection pool timed out. "
-    "Nothing was changed. Retry after the `Retry-After` interval.",
+    "The service is busy: it is already handling its maximum number of requests, or the "
+    "building lock, a statement, or the connection pool timed out. Nothing was changed. "
+    "Retry after the `Retry-After` interval.",
     headers=RETRY_AFTER,
 )
 
@@ -109,7 +110,8 @@ write must send the version you read. If someone else wrote first you get `409`:
 again and retry. Retrying an add-door that already succeeded returns `200` with the same
 door, so it is safe after a timeout.
 
-**Busy database.** `503` with `Retry-After` means nothing was changed. Wait and retry.
+**Busy service.** `503` with `Retry-After` means the service is at its request limit or
+the database is busy. Nothing was changed. Wait and retry.
 """
 
 # Example bodies for the docs page. `tests/api/test_openapi.py` validates each of them.

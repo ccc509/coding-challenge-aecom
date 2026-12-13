@@ -1,7 +1,7 @@
 """Load test for a running Building Management API.
 
-    python scripts/loadtest.py --password '<admin password>' --workers 20 --duration 30
-    python scripts/loadtest.py --scenario contended --workers 20 --duration 20
+    python scripts/loadtest.py --password '<admin password>' --workers 20 --processes 4
+    python scripts/loadtest.py --scenario contended --workers 20 --processes 4 --duration 20
 
 Scenarios
   mixed       Each worker has its own building and mixes reads (shared buildings, the
@@ -9,6 +9,11 @@ Scenarios
               dominate and no two workers fight over a row.
   contended   Every worker renames the same building, re-reading the version after each
               `409`. This is the worst case for the row lock.
+
+One Python process can generate only about 250 requests a second, and at that point the
+numbers describe the generator, not the service. Use `--processes 4` for anything above
+about 20 workers. Setup (logging in, creating each worker's building) runs before the
+clock starts, and a refused request (`503`) is retried after `Retry-After`, with jitter.
 
 The script needs only `httpx`, which is in the dev requirements. It reports throughput
 and latency percentiles per operation and counts every status code, so a `503` (the
@@ -18,6 +23,7 @@ service shedding load) is visible and never mistaken for success.
 import argparse
 import asyncio
 import json
+import multiprocessing
 import os
 import random
 import statistics
@@ -54,8 +60,13 @@ class Recorder:
         self.statuses: dict[str, Counter] = defaultdict(Counter)
 
     def add(self, op: str, started: float, status: int | str) -> None:
+        if status == 503:
+            op = "503 (shed)"  # its latency is the cost of being refused, not of the work
         self.latencies[op].append((time.perf_counter() - started) * 1000)
         self.statuses[op][status] += 1
+
+
+BACKOFF = True  # set from --no-backoff
 
 
 async def call(client, recorder, op, method, url, **kwargs):
@@ -66,6 +77,11 @@ async def call(client, recorder, op, method, url, **kwargs):
         recorder.add(op, started, type(exc).__name__)
         return None
     recorder.add(op, started, response.status_code)
+    if response.status_code == 503 and BACKOFF:
+        # A well-behaved client waits as long as the server asks before trying again.
+        # Jitter, so refused clients do not all come back in the same instant.
+        wait = float(response.headers.get("Retry-After", "1"))
+        await asyncio.sleep(wait * random.uniform(0.5, 1.5))
     return response
 
 
@@ -76,14 +92,18 @@ async def login(client: httpx.AsyncClient, username: str, password: str) -> None
 
 
 async def create(client, payload) -> dict:
-    response = await client.post("/api/buildings", json=payload)
-    response.raise_for_status()
-    return response.json()
+    """Setup call. A 503 means the service is shedding load, so wait and try again."""
+    for _ in range(60):
+        response = await client.post("/api/buildings", json=payload)
+        if response.status_code != 503:
+            response.raise_for_status()
+            return response.json()
+        await asyncio.sleep(float(response.headers.get("Retry-After", "1")))
+    raise RuntimeError("the service kept answering 503 during setup")
 
 
-async def mixed_worker(client, recorder, shared_ids, deadline, index):
+async def mixed_worker(client, recorder, shared_ids, mine, deadline, index):
     rng = random.Random(index)
-    mine = await create(client, ladder(f"load-{index}"))
     version, next_pair = mine["version"], 1
     fixture = json.loads(FIXTURE.read_text())
     while time.perf_counter() < deadline:
@@ -154,34 +174,85 @@ def report(recorder: Recorder, elapsed: float, args) -> int:
     return 1 if other else 0
 
 
-async def run(args) -> int:
-    limits = httpx.Limits(
-        max_connections=args.workers + 2, max_keepalive_connections=args.workers + 2
-    )
+async def run_load(args, workers: int, offset: int, barrier, target: str | None):
+    """One process's share of the load. Returns what it recorded and how long it ran."""
+    global BACKOFF
+    BACKOFF = not args.no_backoff
+    limits = httpx.Limits(max_connections=workers + 2, max_keepalive_connections=workers + 2)
     async with httpx.AsyncClient(base_url=args.base_url, timeout=30, limits=limits) as client:
         await login(client, args.username, args.password)
         recorder = Recorder()
+        shared: list[str] = []
+        own: list[dict] = []
         if args.scenario == "mixed":
             fixture = json.loads(FIXTURE.read_text())
             shared = [
-                (await create(client, fixture | {"name": f"shared-{i}"}))["id"] for i in range(10)
+                (await create(client, fixture | {"name": f"shared-{offset}-{i}"}))["id"]
+                for i in range(10)
             ]
-            deadline = time.perf_counter() + args.duration
-            started = time.perf_counter()
-            await asyncio.gather(
-                *(mixed_worker(client, recorder, shared, deadline, i) for i in range(args.workers))
-            )
+            # Each worker's own building is created before the clock starts, so the
+            # measurement is of steady traffic and not of a burst of setup writes.
+            own = [await create(client, ladder(f"load-{offset + i}")) for i in range(workers)]
+        if barrier is not None:  # every process starts the clock together
+            await asyncio.get_running_loop().run_in_executor(None, barrier.wait)
+        deadline = time.perf_counter() + args.duration
+        started = time.perf_counter()
+        if args.scenario == "mixed":
+            tasks = [
+                mixed_worker(client, recorder, shared, own[i], deadline, offset + i)
+                for i in range(workers)
+            ]
         else:
-            target = (await create(client, ladder("contended")))["id"]
-            deadline = time.perf_counter() + args.duration
-            started = time.perf_counter()
-            await asyncio.gather(
-                *(
-                    contended_worker(client, recorder, target, deadline, i)
-                    for i in range(args.workers)
-                )
-            )
-        return report(recorder, time.perf_counter() - started, args)
+            tasks = [
+                contended_worker(client, recorder, target, deadline, offset + i)
+                for i in range(workers)
+            ]
+        await asyncio.gather(*tasks)
+        return recorder, time.perf_counter() - started
+
+
+def _child(args, workers, offset, barrier, target, queue) -> None:
+    queue.put(asyncio.run(run_load(args, workers, offset, barrier, target)))
+
+
+async def _make_target(args) -> str:
+    async with httpx.AsyncClient(base_url=args.base_url, timeout=30) as client:
+        await login(client, args.username, args.password)
+        return (await create(client, ladder("contended")))["id"]
+
+
+def run(args) -> int:
+    target = asyncio.run(_make_target(args)) if args.scenario == "contended" else None
+    if args.processes == 1:
+        recorder, elapsed = asyncio.run(run_load(args, args.workers, 0, None, target))
+        return report(recorder, elapsed, args)
+
+    # One Python process can only generate a few hundred requests a second, so a single
+    # load generator measures itself. Split the workers over several processes.
+    context = multiprocessing.get_context("spawn")
+    barrier = context.Barrier(args.processes)
+    queue = context.Queue()
+    shares = [
+        args.workers // args.processes + (i < args.workers % args.processes)
+        for i in range(args.processes)
+    ]
+    offsets = [sum(shares[:i]) for i in range(args.processes)]
+    procs = [
+        context.Process(target=_child, args=(args, shares[i], offsets[i], barrier, target, queue))
+        for i in range(args.processes)
+    ]
+    for proc in procs:
+        proc.start()
+    merged, elapsed = Recorder(), 0.0
+    for _ in procs:
+        part, took = queue.get()
+        elapsed = max(elapsed, took)
+        for op, values in part.latencies.items():
+            merged.latencies[op].extend(values)
+            merged.statuses[op].update(part.statuses[op])
+    for proc in procs:
+        proc.join()
+    return report(merged, elapsed, args)
 
 
 def main() -> int:
@@ -194,10 +265,21 @@ def main() -> int:
     parser.add_argument("--scenario", choices=["mixed", "contended"], default="mixed")
     parser.add_argument("--workers", type=int, default=20)
     parser.add_argument("--duration", type=float, default=30)
+    parser.add_argument(
+        "--processes",
+        type=int,
+        default=1,
+        help="load generator processes. Use more than 1 above about 100 requests a second",
+    )
+    parser.add_argument(
+        "--no-backoff",
+        action="store_true",
+        help="retry a 503 at once instead of waiting for Retry-After (a badly behaved client)",
+    )
     args = parser.parse_args()
     if not args.password:
         parser.error("--password (or ADMIN_PASSWORD) is required")
-    return asyncio.run(run(args))
+    return run(args)
 
 
 if __name__ == "__main__":
