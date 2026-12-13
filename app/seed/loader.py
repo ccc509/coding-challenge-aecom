@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from app.domain.models import (
+from app.domain.drafts import (
     AdjacentRoomDraft,
     BuildingDraft,
     DoorDraft,

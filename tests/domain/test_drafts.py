@@ -1,17 +1,17 @@
-from datetime import datetime, timezone
 from uuid import uuid4
 
 import pytest
 
-from app.domain.errors import Conflict, InvalidBuilding, NotFound
-from app.domain.graph import building_from_draft, plan_add_door
-from app.domain.models import (
+from app.domain.building import Building
+from app.domain.drafts import (
     AdjacentRoomDraft,
-    DirectedLink,
     DoorDraft,
     FloorDraft,
     RoomDraft,
+    floors_from_draft,
 )
+from app.domain.errors import InvalidBuilding
+from app.domain.models import Neighbor
 from tests.factories import (
     DOOR_EXTERNAL,
     DOOR_INTERNAL,
@@ -25,38 +25,37 @@ from tests.factories import (
 
 
 def _from_draft(draft):
-    return building_from_draft(
-        draft,
-        building_id=uuid4(),
-        version=1,
-        archived_at=None,
-        created_at=datetime.now(timezone.utc),
+    return Building.create(
+        id=uuid4(),
+        name=draft.name,
+        floors=floors_from_draft(draft),
     )
 
 
-class TestBuildingFromDraftValid:
+class TestDraftValid:
     def test_accepts_mutual_internal_door(self):
         building = building_from()
         floor = building.floors[0]
-        assert floor.rooms[ROOM_A].adjacent_rooms[ROOM_B] == DOOR_INTERNAL
-        assert floor.rooms[ROOM_B].adjacent_rooms[ROOM_A] == DOOR_INTERNAL
+        assert floor.neighbors_of(ROOM_A) == [Neighbor(room_id=ROOM_B, door_id=DOOR_INTERNAL)]
+        assert floor.neighbors_of(ROOM_B) == [Neighbor(room_id=ROOM_A, door_id=DOOR_INTERNAL)]
         assert floor.doors[DOOR_INTERNAL].connects_rooms == frozenset({ROOM_A, ROOM_B})
 
     def test_accepts_neighbor_pair_without_door(self):
         building = building_from(two_room_draft(extra_neighbor_without_door=True))
         floor = building.floors[0]
-        assert floor.rooms[ROOM_A].adjacent_rooms[ROOM_C] is None
-        assert floor.rooms[ROOM_C].adjacent_rooms[ROOM_A] is None
+        assert Neighbor(room_id=ROOM_C, door_id=None) in floor.neighbors_of(ROOM_A)
+        assert floor.neighbors_of(ROOM_C) == [Neighbor(room_id=ROOM_A, door_id=None)]
 
     def test_accepts_external_door(self):
         building = building_from(two_room_draft(include_external=True))
         door = building.floors[0].doors[DOOR_EXTERNAL]
         assert door.is_external is True
         assert door.connects_rooms == frozenset({ROOM_A})
-        assert DOOR_EXTERNAL not in building.floors[0].rooms[ROOM_A].adjacent_rooms.values()
+        neighbor_doors = {n.door_id for n in building.floors[0].neighbors_of(ROOM_A)}
+        assert DOOR_EXTERNAL not in neighbor_doors
 
 
-class TestBuildingFromDraftRejects:
+class TestDraftRejects:
     def test_blank_name(self):
         with pytest.raises(InvalidBuilding, match="name is required"):
             _from_draft(two_room_draft(name="   "))
@@ -370,102 +369,3 @@ class TestBuildingFromDraftRejects:
         )
         with pytest.raises(InvalidBuilding, match="does not connect rooms"):
             _from_draft(draft)
-
-
-class TestPlanAddDoor:
-    def test_both_links_absent_creates_links(self):
-        plan = plan_add_door(
-            door_id=DOOR_INTERNAL,
-            room_a=ROOM_A,
-            room_b=ROOM_B,
-            rooms_found={ROOM_A, ROOM_B},
-            same_floor=True,
-            link_a_to_b=DirectedLink(present=False, door_id=None),
-            link_b_to_a=DirectedLink(present=False, door_id=None),
-        )
-        assert plan.create_links is True
-        assert plan.door_id == DOOR_INTERNAL
-
-    def test_both_links_present_null_door_fills_existing(self):
-        plan = plan_add_door(
-            door_id=DOOR_INTERNAL,
-            room_a=ROOM_A,
-            room_b=ROOM_B,
-            rooms_found={ROOM_A, ROOM_B},
-            same_floor=True,
-            link_a_to_b=DirectedLink(present=True, door_id=None),
-            link_b_to_a=DirectedLink(present=True, door_id=None),
-        )
-        assert plan.create_links is False
-
-    def test_both_links_already_have_door_raises_conflict(self):
-        with pytest.raises(Conflict, match="already have a door"):
-            plan_add_door(
-                door_id=99,
-                room_a=ROOM_A,
-                room_b=ROOM_B,
-                rooms_found={ROOM_A, ROOM_B},
-                same_floor=True,
-                link_a_to_b=DirectedLink(present=True, door_id=DOOR_INTERNAL),
-                link_b_to_a=DirectedLink(present=True, door_id=DOOR_INTERNAL),
-            )
-
-    def test_one_side_present_raises_invalid(self):
-        with pytest.raises(InvalidBuilding, match="inconsistent"):
-            plan_add_door(
-                door_id=DOOR_INTERNAL,
-                room_a=ROOM_A,
-                room_b=ROOM_B,
-                rooms_found={ROOM_A, ROOM_B},
-                same_floor=True,
-                link_a_to_b=DirectedLink(present=True, door_id=None),
-                link_b_to_a=DirectedLink(present=False, door_id=None),
-            )
-
-    def test_sides_disagree_raises_invalid(self):
-        with pytest.raises(InvalidBuilding, match="inconsistent"):
-            plan_add_door(
-                door_id=DOOR_INTERNAL,
-                room_a=ROOM_A,
-                room_b=ROOM_B,
-                rooms_found={ROOM_A, ROOM_B},
-                same_floor=True,
-                link_a_to_b=DirectedLink(present=True, door_id=None),
-                link_b_to_a=DirectedLink(present=True, door_id=DOOR_INTERNAL),
-            )
-
-    def test_same_room_twice(self):
-        with pytest.raises(InvalidBuilding, match="two different rooms"):
-            plan_add_door(
-                door_id=DOOR_INTERNAL,
-                room_a=ROOM_A,
-                room_b=ROOM_A,
-                rooms_found={ROOM_A},
-                same_floor=True,
-                link_a_to_b=DirectedLink(present=False, door_id=None),
-                link_b_to_a=DirectedLink(present=False, door_id=None),
-            )
-
-    def test_missing_room(self):
-        with pytest.raises(NotFound, match="room 2 not found"):
-            plan_add_door(
-                door_id=DOOR_INTERNAL,
-                room_a=ROOM_A,
-                room_b=ROOM_B,
-                rooms_found={ROOM_A},
-                same_floor=True,
-                link_a_to_b=DirectedLink(present=False, door_id=None),
-                link_b_to_a=DirectedLink(present=False, door_id=None),
-            )
-
-    def test_different_floors(self):
-        with pytest.raises(InvalidBuilding, match="same floor"):
-            plan_add_door(
-                door_id=DOOR_INTERNAL,
-                room_a=ROOM_A,
-                room_b=ROOM_B,
-                rooms_found={ROOM_A, ROOM_B},
-                same_floor=False,
-                link_a_to_b=DirectedLink(present=False, door_id=None),
-                link_b_to_a=DirectedLink(present=False, door_id=None),
-            )

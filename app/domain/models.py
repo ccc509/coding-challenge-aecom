@@ -1,90 +1,69 @@
-from dataclasses import dataclass, field
+"""Value objects of the building domain.
+
+Every value object validates itself on construction, so an invalid `Room` or `Door`
+cannot exist. Relationships between them (neighbors, doors between rooms) are owned by
+`Floor`, and the whole tree is owned by the `Building` aggregate.
+"""
+
+from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
+from app.domain.errors import InvalidBuilding
 
-@dataclass
+
+@dataclass(frozen=True)
 class Room:
     id: int
     name: str
     category: str
-    adjacent_rooms: dict[int, int | None] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if self.id <= 0:
+            raise InvalidBuilding("room id must be positive")
+        name = self.name.strip()
+        category = self.category.strip()
+        if not name or not category:
+            raise InvalidBuilding("room name and category are required")
+        object.__setattr__(self, "name", name)
+        object.__setattr__(self, "category", category)
 
 
 @dataclass(frozen=True)
 class Door:
+    """A door joins two rooms (internal) or leads out of one room (external)."""
+
     id: int
-    is_external: bool
     connects_rooms: frozenset[int]
 
+    def __post_init__(self) -> None:
+        if self.id <= 0:
+            raise InvalidBuilding("door id must be positive")
+        if any(room_id <= 0 for room_id in self.connects_rooms):
+            raise InvalidBuilding("door room id must be positive")
+        if len(self.connects_rooms) not in (1, 2):
+            raise InvalidBuilding(f"door {self.id} must connect one or two rooms")
 
-@dataclass
-class Floor:
-    floor_name: str
-    level: int
-    rooms: dict[int, Room] = field(default_factory=dict)
-    doors: dict[int, Door] = field(default_factory=dict)
-
-
-@dataclass
-class Building:
-    id: UUID
-    name: str
-    version: int
-    archived_at: datetime | None
-    created_at: datetime
-    floors: list[Floor] = field(default_factory=list)
+    @property
+    def is_external(self) -> bool:
+        return len(self.connects_rooms) == 1
 
 
 @dataclass(frozen=True)
-class AdjacentRoomDraft:
+class Neighbor:
+    """One side of a neighbor pair as seen from a room."""
+
     room_id: int
     door_id: int | None
 
 
 @dataclass(frozen=True)
-class RoomDraft:
-    id: int
-    name: str
-    category: str
-    adjacent_rooms: tuple[AdjacentRoomDraft, ...]
+class Adjacency:
+    """A neighbor pair in canonical form: `room_id < neighbour_id`."""
 
-
-@dataclass(frozen=True)
-class DoorDraft:
-    id: int
-    is_external: bool
-    connects_rooms: tuple[int, ...]
-
-
-@dataclass(frozen=True)
-class FloorDraft:
-    floor_name: str
-    level: int
-    rooms: tuple[RoomDraft, ...]
-    doors: tuple[DoorDraft, ...]
-
-
-@dataclass(frozen=True)
-class BuildingDraft:
-    name: str
-    floors: tuple[FloorDraft, ...]
-
-
-@dataclass(frozen=True)
-class DirectedLink:
-    """One direction of a neighbor pair, as stored."""
-
-    present: bool
+    room_id: int
+    neighbour_id: int
     door_id: int | None
-
-
-@dataclass(frozen=True)
-class AddDoorPlan:
-    door_id: int
-    room_a: int
-    room_b: int
-    create_links: bool
 
 
 @dataclass(frozen=True)

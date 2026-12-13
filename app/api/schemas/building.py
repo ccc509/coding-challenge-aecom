@@ -3,16 +3,16 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.domain.models import (
+from app.domain.building import Building
+from app.domain.drafts import (
     AdjacentRoomDraft,
-    Building,
     BuildingDraft,
-    BuildingSummary,
-    Door,
     DoorDraft,
     FloorDraft,
     RoomDraft,
 )
+from app.domain.floor import Floor
+from app.domain.models import BuildingSummary, Door
 
 
 def _required_text(value: str) -> str:
@@ -181,39 +181,39 @@ class BuildingListOut(BaseModel):
 
 
 def building_out(building: Building) -> BuildingOut:
-    floors = sorted(building.floors, key=lambda floor: (floor.level, floor.floor_name))
     return BuildingOut(
         id=building.id,
         name=building.name,
         version=building.version,
         archived_at=building.archived_at,
         created_at=building.created_at,
-        floors=[
-            FloorOut(
-                floor_name=floor.floor_name,
-                level=floor.level,
-                rooms=[
-                    RoomOut(
-                        id=room.id,
-                        name=room.name,
-                        category=room.category,
-                        adjacent_rooms=[
-                            AdjacentRoomOut(room_id=neighbor_id, door_id=door_id)
-                            for neighbor_id, door_id in sorted(room.adjacent_rooms.items())
-                        ],
-                    )
-                    for room in sorted(floor.rooms.values(), key=lambda room: room.id)
-                ],
-                doors=[
-                    DoorOut(
-                        id=door.id,
-                        is_external=door.is_external,
-                        connects_rooms=sorted(door.connects_rooms),
-                    )
-                    for door in sorted(floor.doors.values(), key=lambda door: door.id)
+        floors=[_floor_out(floor) for floor in building.floors],
+    )
+
+
+def _floor_out(floor: Floor) -> FloorOut:
+    return FloorOut(
+        floor_name=floor.name,
+        level=floor.level,
+        rooms=[
+            RoomOut(
+                id=room.id,
+                name=room.name,
+                category=room.category,
+                adjacent_rooms=[
+                    AdjacentRoomOut(room_id=neighbor.room_id, door_id=neighbor.door_id)
+                    for neighbor in floor.neighbors_of(room.id)
                 ],
             )
-            for floor in floors
+            for room in sorted(floor.rooms.values(), key=lambda room: room.id)
+        ],
+        doors=[
+            DoorOut(
+                id=door.id,
+                is_external=door.is_external,
+                connects_rooms=sorted(door.connects_rooms),
+            )
+            for door in sorted(floor.doors.values(), key=lambda door: door.id)
         ],
     )
 

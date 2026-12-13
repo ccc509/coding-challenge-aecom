@@ -28,10 +28,10 @@ def list_buildings(
     cursor: str | None = None,
 ) -> BuildingListOut:
     decoded = decode_cursor(cursor) if cursor else None
-    summaries, next_cursor = service.list_buildings(limit, decoded)
+    page = service.list_buildings(limit, decoded)
     return BuildingListOut(
-        buildings=[summary_out(item) for item in summaries],
-        next_cursor=encode_cursor(*next_cursor) if next_cursor else None,
+        buildings=[summary_out(item) for item in page.items],
+        next_cursor=encode_cursor(*page.next_cursor) if page.next_cursor else None,
     )
 
 

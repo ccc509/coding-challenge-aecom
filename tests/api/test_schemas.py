@@ -10,7 +10,9 @@ from app.api.schemas.building import (
     building_out,
     door_out,
 )
-from app.domain.models import Building, Door, Floor, Room
+from app.domain.building import Building
+from app.domain.floor import Floor
+from app.domain.models import Door, Room
 from tests.factories import DOOR_INTERNAL, ROOM_A, ROOM_B
 
 
@@ -87,35 +89,31 @@ def test_building_out_sorts_nested_collections():
         created_at=datetime.now(timezone.utc),
         floors=[
             Floor(
-                floor_name="B",
+                name="B",
                 level=1,
-                rooms={
-                    2: Room(id=2, name="Two", category="A", adjacent_rooms={5: None, 1: 10}),
-                    1: Room(id=1, name="One", category="B", adjacent_rooms={2: 10}),
-                },
-                doors={
-                    20: Door(id=20, is_external=False, connects_rooms=frozenset({2, 1})),
-                    10: Door(id=10, is_external=False, connects_rooms=frozenset({1, 2})),
-                },
+                rooms=[Room(2, "Two", "A"), Room(1, "One", "B"), Room(5, "Five", "A")],
+                neighbors=[(2, 5), (2, 1)],
+                doors=[
+                    Door(10, frozenset({1, 2})),
+                    Door(30, frozenset({5})),
+                    Door(20, frozenset({2})),
+                ],
             ),
-            Floor(
-                floor_name="A",
-                level=0,
-                rooms={},
-                doors={},
-            ),
+            Floor(name="A", level=0, rooms=[]),
         ],
     )
     out = building_out(building)
     assert [floor.floor_name for floor in out.floors] == ["A", "B"]
-    assert [room.id for room in out.floors[1].rooms] == [1, 2]
-    assert [link.room_id for link in out.floors[1].rooms[1].adjacent_rooms] == [1, 5]
-    assert [door.id for door in out.floors[1].doors] == [10, 20]
+    assert [room.id for room in out.floors[1].rooms] == [1, 2, 5]
+    two = out.floors[1].rooms[1]
+    assert [(link.room_id, link.door_id) for link in two.adjacent_rooms] == [(1, 10), (5, None)]
+    assert [door.id for door in out.floors[1].doors] == [10, 20, 30]
     assert out.floors[1].doors[0].connects_rooms == [1, 2]
+    assert [door.is_external for door in out.floors[1].doors] == [False, True, True]
 
 
 def test_door_out_sorts_connects_rooms():
-    door = Door(id=5, is_external=False, connects_rooms=frozenset({9, 3}))
+    door = Door(id=5, connects_rooms=frozenset({9, 3}))
     out = door_out(door, version=4)
     assert out.connects_rooms == [3, 9]
     assert out.version == 4

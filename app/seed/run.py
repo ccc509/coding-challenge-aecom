@@ -1,15 +1,14 @@
 import logging
-from datetime import datetime, timezone
 from pathlib import Path
-from uuid import uuid4
 
 from sqlalchemy import func, select, text
 
 from app.config import get_settings
-from app.db.mappers import insert_building
 from app.db.session import session_scope
 from app.db.tables import BuildingRow
-from app.domain.graph import building_from_draft
+from app.domain.building import Building
+from app.domain.drafts import floors_from_draft
+from app.repositories.sqlalchemy_building_repository import SqlAlchemyBuildingRepository
 from app.seed.loader import load_draft
 
 logger = logging.getLogger(__name__)
@@ -28,12 +27,9 @@ def fixture_path() -> Path:
 def seed_if_empty() -> None:
     path = fixture_path()
     draft = load_draft(path)
-    building = building_from_draft(
-        draft,
-        building_id=uuid4(),
-        version=1,
-        archived_at=None,
-        created_at=datetime.now(timezone.utc),
+    building = Building.create(
+        name=draft.name,
+        floors=floors_from_draft(draft),
     )
     with session_scope() as session:
         session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": SEED_LOCK_KEY})
@@ -41,5 +37,5 @@ def seed_if_empty() -> None:
         if count:
             logger.info("database already has buildings; seed skipped")
             return
-        insert_building(session, building)
+        SqlAlchemyBuildingRepository(session).add(building)
         logger.info("seeded building %s from %s", building.id, path)

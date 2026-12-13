@@ -14,6 +14,8 @@ def test_create_returns_201_with_version_one(client):
     assert body["name"] == "Alpha"
     assert body["version"] == 1
     assert body["archived_at"] is None
+    fetched = client.get(f"/api/buildings/{body['id']}")
+    assert fetched.json()["created_at"] == body["created_at"]
     assert len(body["floors"]) == 1
     assert len(body["floors"][0]["rooms"]) == 2
 

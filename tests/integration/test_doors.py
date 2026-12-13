@@ -61,3 +61,36 @@ def test_add_door_stale_version_returns_409(client):
         json={"id": DOOR_NEW + 1, "room_ids": [ROOM_A, ROOM_B], "version": building["version"]},
     )
     assert response.status_code == 409
+
+
+def _neighbors(building: dict, room_id: int) -> list[tuple[int, int | None]]:
+    room = next(r for r in building["floors"][0]["rooms"] if r["id"] == room_id)
+    return [(link["room_id"], link["door_id"]) for link in room["adjacent_rooms"]]
+
+
+def test_add_door_persists_both_sides_of_new_and_existing_neighbor_pairs(client):
+    created = client.post(
+        "/api/buildings", json=two_room_payload(with_open_neighbor=True)
+    ).json()
+    url = f"/api/buildings/{created['id']}/doors"
+
+    # A-C are neighbors without a door; B-C are not neighbors yet.
+    first = client.post(url, json={"id": 50, "room_ids": [ROOM_A, 3], "version": 1})
+    second = client.post(url, json={"id": 51, "room_ids": [3, ROOM_B], "version": 2})
+    assert (first.status_code, second.status_code) == (201, 201)
+
+    loaded = client.get(f"/api/buildings/{created['id']}").json()
+    assert loaded["version"] == 3
+    assert _neighbors(loaded, ROOM_A) == [(ROOM_B, 10), (3, 50)]
+    assert _neighbors(loaded, ROOM_B) == [(ROOM_A, 10), (3, 51)]
+    assert _neighbors(loaded, 3) == [(ROOM_A, 50), (ROOM_B, 51)]
+    assert [door["id"] for door in loaded["floors"][0]["doors"]] == [10, 50, 51]
+
+
+def test_second_door_between_the_same_rooms_returns_409(client):
+    created = client.post("/api/buildings", json=two_room_payload()).json()
+    response = client.post(
+        f"/api/buildings/{created['id']}/doors",
+        json={"id": DOOR_NEW, "room_ids": [ROOM_A, ROOM_B], "version": created["version"]},
+    )
+    assert response.status_code == 409

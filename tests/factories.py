@@ -1,14 +1,14 @@
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
-from app.domain.graph import building_from_draft
-from app.domain.models import (
+from app.domain.building import Building
+from app.domain.drafts import (
     AdjacentRoomDraft,
-    Building,
     BuildingDraft,
     DoorDraft,
     FloorDraft,
     RoomDraft,
+    floors_from_draft,
 )
 
 ROOM_A = 1
@@ -116,10 +116,11 @@ def building_from(
     building_id: UUID | None = None,
     version: int = 1,
 ) -> Building:
-    return building_from_draft(
-        draft or two_room_draft(),
-        building_id=building_id or uuid4(),
+    draft = draft or two_room_draft()
+    return Building(
+        id=building_id or uuid4(),
+        name=draft.name,
+        floors=floors_from_draft(draft),
         version=version,
-        archived_at=None,
         created_at=datetime.now(timezone.utc),
     )

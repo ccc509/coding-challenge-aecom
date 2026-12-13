@@ -32,7 +32,9 @@ class BuildingRow(Base):
         ),
     )
 
-    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
     name: Mapped[str] = mapped_column(String, nullable=False)
     version: Mapped[int] = mapped_column(BigInteger, nullable=False)
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

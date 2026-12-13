@@ -5,14 +5,14 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.auth.tokens import InvalidToken, decode_access_token
 from app.config import get_settings
-from app.repositories.sqlalchemy_building_repository import SqlAlchemyBuildingRepository
+from app.db.unit_of_work import SqlAlchemyUnitOfWork
 from app.services.building_service import BuildingService
 
 bearer_scheme = HTTPBearer(auto_error=False, scheme_name="bearer")
 
 
 def get_building_service() -> BuildingService:
-    return BuildingService(SqlAlchemyBuildingRepository())
+    return BuildingService(SqlAlchemyUnitOfWork)
 
 
 def require_access_token(
