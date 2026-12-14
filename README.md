@@ -4,7 +4,15 @@ A Python service that loads a building fixture and exposes an API to create, rea
 
 The fixture is [`building_data(1).json`](<building_data(1).json>): one building, one floor, five rooms, five doors. The service loads it once, on the first start. After that, Postgres is the source of truth and a restart does not read the file again.
 
-[Quickstart](#quickstart) · [Configuration](#configuration) · [API](#api) · [Tech stack](#tech-stack-and-why) · [Design](#design) · [Robustness](#robustness) · [Performance](#performance-and-load-shedding) · [Tests](#tests-coverage-and-ci) · [Limitations](#limitations-and-what-i-would-do-next) · [LLM use](#how-i-used-an-llm)
+· [Quickstart](#quickstart)
+· [Configuration](#configuration)
+· [API](#api)
+· [Tech stack](#tech-stack-and-why)
+· [Design](#design)
+· [Robustness](#robustness)
+· [Performance](#performance-and-load-shedding)
+· [Tests](#tests-coverage-and-ci)
+· [Limitations](#limitations-and-what-i-would-do-next)
 
 ## Quickstart
 
@@ -14,43 +22,37 @@ You need Docker with Compose. Nothing else.
 make up
 ```
 
-The first run writes a `.env` with a random `JWT_SECRET`, builds the image, starts Postgres, runs the one-time setup (migrations, the fixture, the admin user), and then starts the API on <http://localhost:8000>. Interactive API docs are at <http://localhost:8000/docs>. Leave it running and open a second terminal.
+The first run writes a `.env` with a random `JWT_SECRET`, builds the image, starts Postgres, runs the one-time setup (migrations, the fixture, the admin user), and then starts the API on <http://localhost:8000>. Leave it running and open a second terminal.
 
-The admin password is generated on the first start, stored only as a hash, and printed once in the setup log. Log in with it:
-
-```bash
-PASSWORD=$(docker compose logs init | sed -n 's/.*generated admin password for admin: \([^ ]*\).*/\1/p' | tail -1)
-TOKEN=$(curl -s localhost:8000/api/token -H 'Content-Type: application/json' \
-  -d "{\"username\":\"admin\",\"password\":\"$PASSWORD\"}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
-AUTH="Authorization: Bearer $TOKEN"
-```
-
-To choose the password instead, set `ADMIN_PASSWORD` in `.env` before the first start (see [`.env.example`](.env.example)). The generated password lives only in the setup container's log, so rebuilding that container loses it. Run `make reset` to start over with a new one, or set `ADMIN_PASSWORD` before you do.
-
-Then try it:
+**1. Get the password.** The admin password is generated on the first start and printed once in the setup log. Look for the line `generated admin password for admin: ...` in the terminal where you ran `make up`, or run:
 
 ```bash
-# The seeded building (a list, then the whole tree)
-ID=$(curl -s localhost:8000/api/buildings -H "$AUTH" | python3 -c 'import json,sys; print(json.load(sys.stdin)["buildings"][0]["id"])')
-curl -s localhost:8000/api/buildings/$ID -H "$AUTH"
-
-# Add a door between rooms 6 and 13, which are neighbors with no door. Send the version you read.
-curl -s -X POST localhost:8000/api/buildings/$ID/doors -H "$AUTH" -H 'Content-Type: application/json' \
-  -d '{"id": 99001, "room_ids": [6, 13], "version": 1}'
-
-# The building is now at version 2, so a write that still says 1 is refused with 409
-curl -s -w ' -> %{http_code}\n' -X PATCH localhost:8000/api/buildings/$ID -H "$AUTH" -H 'Content-Type: application/json' \
-  -d '{"name": "Renamed", "version": 1}'
-curl -s -X PATCH localhost:8000/api/buildings/$ID -H "$AUTH" -H 'Content-Type: application/json' \
-  -d '{"name": "Renamed", "version": 2}'
-
-# Create a second building by posting the fixture file unchanged
-curl -s -X POST localhost:8000/api/buildings -H "$AUTH" -H 'Content-Type: application/json' \
-  --data-binary @'building_data(1).json'
-
-# Archive the first one (it leaves the list, and GET by id still finds it)
-curl -s -X DELETE localhost:8000/api/buildings/$ID -H "$AUTH" -H 'Content-Type: application/json' -d '{"version": 3}'
+docker compose logs init | grep "admin password"
 ```
+
+To choose the password yourself, set `ADMIN_PASSWORD` in `.env` before the first start (see [`.env.example`](.env.example)). Only a hash is stored, so a lost generated password cannot be recovered. Run `make reset` to start over with a new one.
+
+**2. Get a token.** Send the username and password to `POST /api/token`:
+
+```bash
+curl -s localhost:8000/api/token -H 'Content-Type: application/json' \
+  -d '{"username": "admin", "password": "<the password>"}'
+```
+
+The response holds an `access_token`.
+
+**3. Use the token.** Send it as `Authorization: Bearer <access_token>` on every request under `/api/buildings`. `GET /health` and `POST /api/token` need no token.
+
+**Postman is the easiest way to try the API.** Import <http://localhost:8000/openapi.json> (Import, then Link) to get every route with example bodies. Call `POST /api/token`, then put the token in the collection's Authorization tab (type Bearer Token). Swagger UI at <http://localhost:8000/docs> works the same way: Authorize, then try each route.
+
+A good first walk-through:
+
+1. `GET /api/buildings` lists the seeded building. Copy its `id`.
+2. `GET /api/buildings/{id}` returns the whole tree and its `version`.
+3. `POST /api/buildings/{id}/doors` with `{"id": 99001, "room_ids": [6, 13], "version": 1}` adds a door between two neighbors that had none. The building is now at version 2.
+4. `PATCH /api/buildings/{id}` with `{"name": "Renamed", "version": 1}` is refused with `409`, because the version is stale. With `"version": 2` it succeeds.
+5. `POST /api/buildings` with the contents of [`building_data(1).json`](<building_data(1).json>) creates a second building from the fixture, unchanged.
+6. `DELETE /api/buildings/{id}` with `{"version": 3}` archives the first one. It leaves the list, and `GET` by id still finds it.
 
 `scripts/smoke.sh` runs a similar sequence and checks each status code (`make smoke`).
 
@@ -167,8 +169,8 @@ routes (FastAPI) -> BuildingService -> Building aggregate (pure Python)
 app/api/             routes, Pydantic schemas, error handlers, middleware, OpenAPI text
 app/services/        BuildingService: one method per use case, one transaction each
 app/domain/          Building (aggregate), Floor, Room, Door, drafts (wire format), limits
-app/repositories/    Protocols, and the SQLAlchemy repository
-app/db/              tables, sessions and error mapping, mappers, unit of work, migrations runner
+app/repositories/    The repository interface the service depends on (a Protocol)
+app/db/              everything SQLAlchemy: tables, sessions, mappers, the repository, unit of work, migrations runner
 app/auth/            password hash, JWT, login check
 app/seed/            the fixture and the admin user
 app/cli.py           `init`, `migrate`, `seed`: run before the API
@@ -318,7 +320,7 @@ No run had a `5xx` other than the intended `503`, or a transport error. At 100 c
 
 ## Tests, coverage, and CI
 
-**264 tests, 97.8% coverage** (branch coverage, `fail_under = 95`). Unit tests need no database. API tests run against Postgres (`buildings_test`, created and migrated by the test fixture, truncated between tests). [`tests/conftest.py`](tests/conftest.py) sets the environment before any `app` module is imported, so a unit test cannot freeze the wrong settings for the API tests.
+**264 tests, 97.8% coverage** (branch coverage, `fail_under = 95`). Unit tests need no database. API tests run against Postgres (`buildings_test`, created and migrated by the test fixture, truncated between tests). They live in `tests/api_db/`, and every other folder under `tests/` mirrors `app/` and needs no database. [`tests/conftest.py`](tests/conftest.py) sets the environment before any `app` module is imported, so a unit test cannot freeze the wrong settings for the API tests.
 
 | Suite          | What it checks                                                                                                                                                                                                                            |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

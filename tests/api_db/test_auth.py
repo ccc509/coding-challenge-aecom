@@ -4,14 +4,14 @@ from uuid import uuid4
 import pytest
 
 from app.auth.tokens import create_access_token
-from tests.integration.conftest import (
+from tests.api_db.conftest import (
     TEST_ADMIN_PASSWORD,
     TEST_ADMIN_USERNAME,
     TEST_JWT_SECRET,
     set_admin_password,
 )
 
-pytestmark = pytest.mark.integration
+pytestmark = pytest.mark.api_db
 
 
 def test_token_rejects_unknown_user_and_wrong_password_the_same_way(client):

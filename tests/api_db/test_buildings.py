@@ -2,9 +2,9 @@ from uuid import uuid4
 
 import pytest
 
-from tests.integration.payloads import invalid_tree_payload, two_room_payload
+from tests.api_db.payloads import invalid_tree_payload, two_room_payload
 
-pytestmark = pytest.mark.integration
+pytestmark = pytest.mark.api_db
 
 
 def test_create_returns_201_with_version_one(client):

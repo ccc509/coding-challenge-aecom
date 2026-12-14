@@ -34,7 +34,7 @@ def _ensure_test_database() -> None:
 
 
 def pytest_collection_modifyitems(config, items) -> None:
-    selected = [item for item in items if item.get_closest_marker("integration")]
+    selected = [item for item in items if item.get_closest_marker("api_db")]
     if not selected:
         return
     try:

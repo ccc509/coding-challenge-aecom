@@ -4,9 +4,9 @@ import pytest
 from sqlalchemy import text
 
 from app.domain.limits import MAX_ID, MAX_NAME_LENGTH
-from tests.integration.payloads import two_room_payload
+from tests.api_db.payloads import two_room_payload
 
-pytestmark = pytest.mark.integration
+pytestmark = pytest.mark.api_db
 
 
 def _with(mutate) -> dict:

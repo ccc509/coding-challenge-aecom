@@ -34,7 +34,7 @@ include = ["app*"]
 testpaths = ["tests"]
 pythonpath = ["."]
 markers = [
-    "integration: HTTP tests that need Postgres",
+    "api_db: API tests that run against a real Postgres",
 ]
 
 [tool.ruff]

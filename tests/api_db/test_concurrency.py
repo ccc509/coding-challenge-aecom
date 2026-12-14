@@ -8,10 +8,10 @@ from app.db.errors import DatabaseBusy
 from app.db.unit_of_work import SqlAlchemyUnitOfWork
 from app.domain.errors import Conflict
 from app.services.building_service import BuildingService
+from tests.api_db.payloads import two_room_payload
 from tests.factories import ROOM_A, ROOM_B, ROOM_C, two_room_draft
-from tests.integration.payloads import two_room_payload
 
-pytestmark = pytest.mark.integration
+pytestmark = pytest.mark.api_db
 
 RACERS = 8
 

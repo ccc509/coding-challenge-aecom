@@ -1,6 +1,6 @@
 import pytest
 
-pytestmark = pytest.mark.integration
+pytestmark = pytest.mark.api_db
 
 
 def test_health_ok(client):

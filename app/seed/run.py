@@ -5,10 +5,10 @@ from sqlalchemy import func, select, text
 
 from app.config import get_settings
 from app.db.session import session_scope
+from app.db.sqlalchemy_building_repository import SqlAlchemyBuildingRepository
 from app.db.tables import BuildingRow
 from app.domain.building import Building
 from app.domain.drafts import floors_from_draft
-from app.repositories.sqlalchemy_building_repository import SqlAlchemyBuildingRepository
 from app.seed.loader import load_draft
 
 logger = logging.getLogger(__name__)

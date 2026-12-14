@@ -3,9 +3,9 @@ from pathlib import Path
 
 import pytest
 
-from tests.integration.payloads import two_room_payload
+from tests.api_db.payloads import two_room_payload
 
-pytestmark = pytest.mark.integration
+pytestmark = pytest.mark.api_db
 
 FIXTURE = Path(__file__).resolve().parents[2] / "building_data(1).json"
 

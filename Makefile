@@ -39,15 +39,15 @@ typecheck:
 
 # --- test ------------------------------------------------------------------
 test:
-	python -m pytest -m "not integration"
+	python -m pytest -m "not api_db"
 
 test-api:
-	python -m pytest -m integration
+	python -m pytest -m api_db
 
 test-all:
 	python -m pytest
 
-# Unit and integration tests with a coverage report: terminal, htmlcov/index.html, coverage.xml.
+# Unit and API tests with a coverage report: terminal, htmlcov/index.html, coverage.xml.
 # Needs Postgres: docker compose up -d db
 coverage:
 	python -m pytest --cov --cov-report=term-missing --cov-report=html --cov-report=xml

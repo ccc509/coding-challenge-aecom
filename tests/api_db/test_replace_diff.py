@@ -3,7 +3,7 @@ import copy
 import pytest
 from sqlalchemy import text
 
-pytestmark = pytest.mark.integration
+pytestmark = pytest.mark.api_db
 
 
 def _floor(name, level, rooms, doors):

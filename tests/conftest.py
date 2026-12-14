@@ -2,7 +2,7 @@
 
 `app.db.session` builds the engine from the settings when it is first imported, and the
 settings are cached. A unit test that imports it early would otherwise freeze the real
-environment for the integration tests that run later.
+environment for the API tests that run later.
 """
 
 import os

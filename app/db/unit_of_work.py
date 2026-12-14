@@ -2,8 +2,8 @@ from types import TracebackType
 from typing import Self
 
 from app.db.session import session_scope
+from app.db.sqlalchemy_building_repository import SqlAlchemyBuildingRepository
 from app.repositories.building_repository import BuildingRepository
-from app.repositories.sqlalchemy_building_repository import SqlAlchemyBuildingRepository
 
 
 class SqlAlchemyUnitOfWork:

@@ -1,8 +1,8 @@
 import pytest
 
-from tests.integration.payloads import DOOR_NEW, ROOM_A, ROOM_B, two_room_payload
+from tests.api_db.payloads import DOOR_NEW, ROOM_A, ROOM_B, two_room_payload
 
-pytestmark = pytest.mark.integration
+pytestmark = pytest.mark.api_db
 
 
 def _create_without_door(client) -> dict:

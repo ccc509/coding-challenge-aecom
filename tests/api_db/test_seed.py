@@ -6,7 +6,7 @@ from app.db.tables import BuildingRow, UserRow
 from app.seed.run import seed_if_empty
 from app.seed.users import seed_admin_user
 
-pytestmark = pytest.mark.integration
+pytestmark = pytest.mark.api_db
 
 
 def _count(table) -> int:
@@ -49,7 +49,7 @@ def no_admin(client):
     """Start the test from a database with no admin user, and put the admin back after."""
     from sqlalchemy import delete
 
-    from tests.integration.conftest import TEST_ADMIN_PASSWORD, set_admin_password
+    from tests.api_db.conftest import TEST_ADMIN_PASSWORD, set_admin_password
 
     with session_scope() as session:
         session.execute(delete(UserRow))
